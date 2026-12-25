@@ -1,4 +1,4 @@
-import sys,os
+import sys,os,math
 from pathlib import Path
 os.umask(0o077)
 sys.dont_write_bytecode=True
@@ -123,6 +123,7 @@ if _interactive:a.processEvents()
 from find_pdf import Finder
 import ai_library
 from review_pdf import save_reviews,restore_reviews
+from image_objects import attach_objects,rotate_mark,resize_mark,handle_points,hit_handle,hit_image,image_png,centre
 from scan_edit import ScanManager,targets
 from fontbar import FontBar
 from inline_ui import begin,finish,hit,runs
@@ -160,17 +161,34 @@ class Reader(QScrollArea):
 
 class Paper(QLabel):
     def __init__(self,win):
-        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.osel=-1;self.setMouseTracking(True);self.hover=None;self.targets=[]
+        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.osel=-1;self.resizing=None;self.rotating=None;self.setMouseTracking(True);self.hover=None;self.targets=[]
     def loc(self,e):
         return e.position().x()/self.sx,e.position().y()/self.sy
     def select(self,i):
-        self.sel=i;self.osel=-1;self.drag=None;self.update()
-        self.win.markbar.setVisible(i>=0)
+        self.sel=i;self.osel=-1;self.drag=None;self.resizing=None;self.rotating=None;self.update()
+        image=False
+        if i>=0 and self.win.pages and i<len(self.win.page().marks):
+            image=self.win.page().marks[i].kind in ('picture','pen')
+        self.win.markbar.setVisible(i>=0 and not image)
+        self.win.imagebar.setVisible(image)
         self.win.context.setVisible(bool(i>=0 or self.win.inline or self.win.mode in ('grid','review')))
     def select_object(self,i):
-        self.sel=-1;self.osel=i;self.drag=None;self.update()
+        self.sel=-1;self.osel=i;self.drag=None;self.resizing=None;self.rotating=None;self.update()
         self.win.markbar.setVisible(False)
-        self.win.context.setVisible(False)
+        self.win.imagebar.setVisible(i>=0)
+        self.win.context.setVisible(i>=0)
+    def selected_image(self):
+        if not self.win.pages:return None
+        try:
+            if self.osel>=0 and self.sel<0:
+                o=self.win.page().objects[self.osel]
+                if o.kind=='image-object':return ('object',self.osel,o)
+            elif self.sel>=0:
+                m=self.win.page().marks[self.sel]
+                if m.kind in ('picture','pen'):return ('mark',self.sel,m)
+        except (IndexError,AttributeError):
+            pass
+        return None
     def mousePressEvent(self,e):
         if e.button()!=Qt.LeftButton:return
         w=self.win
@@ -178,21 +196,35 @@ class Paper(QLabel):
         if self.index>=len(w.pages):return
         w.canvas.activate(self.index)
         x,y=self.loc(e)
+        if not w.mode and self.selected_image():
+            selected=self.selected_image();m=selected[2]
+            name=hit_handle(m,x,y,min(self.sx,self.sy))
+            if name:
+                self.temp=m;self.drag=None
+                if name=='rot':
+                    cx,cy=centre(m)
+                    self.rotating=(m,math.atan2(y-cy,x-cx))
+                else:self.resizing=(m,name)
+                self.update();return
         if w.mode in ('','review') and e.button()==Qt.LeftButton:
             from review import TOOLS
             for i,m in reversed(list(enumerate(w.page().marks))):
                 if w.mode and m.kind not in TOOLS:continue
-                pad=3 if m.kind in TOOLS else 0
-                if QRectF(m.x,m.y,*m.box()).adjusted(-pad,-pad,pad,pad).contains(x,y):
+                if m.kind in ('picture','pen'):
+                    hitmark=hit_image(m,x,y)
+                else:
+                    pad=3 if m.kind in TOOLS else 0
+                    hitmark=QRectF(m.x,m.y,*m.box()).adjusted(-pad,-pad,pad,pad).contains(x,y)
+                if hitmark:
                     self.select(i);self.drag=(x-m.x,y-m.y);self.temp=m;return
         if not w.mode:
             # Existing page images (for example a scanned seal) are page
             # content rather than overlay marks.  They are selectable in the
             # normal selection mode as well.
             for i,o in reversed(list(enumerate(getattr(w.page(),'objects',())))):
-                if QRectF(o.x,o.y,*o.box()).contains(x,y):
+                if o.kind=='image-object' and hit_image(o,x,y):
                     self.select_object(i);self.drag=(x-o.x,y-o.y);self.temp=o
-                    w.hint.setText(ui_text('已选中图片 · 按住拖动移动 · Esc 取消'))
+                    w.hint.setText(ui_text('已选中图片 · 拖动移动，拖手柄缩放/旋转 · Esc 取消'))
                     return
         if w.mode=='review':return w.review.press(self,e)
         if w.mode=='grid':return w.gridtools.press(self,e)
@@ -219,6 +251,16 @@ class Paper(QLabel):
                 self.update()
         if self.win.mode=='review' and not self.drag:return self.win.review.move(self,e)
         if self.win.mode=='grid':return self.win.gridtools.move(self,e)
+        if self.resizing:
+            m,name=self.resizing;x,y=self.loc(e)
+            keep=(name in ('nw','ne','se','sw') and not (e.modifiers() & Qt.ShiftModifier))
+            self.temp=resize_mark(m,name,x,y,keep_ratio=keep)
+            self.update();return
+        if self.rotating:
+            m,first=self.rotating;x,y=self.loc(e);cx,cy=centre(m)
+            deg=m.angle+math.degrees(math.atan2(y-cy,x-cx)-first)
+            if e.modifiers() & Qt.ShiftModifier:deg=round(deg/15)*15
+            self.temp=rotate_mark(m,deg);self.update();return
         if self.win.mode=='original' and not self.win.inline:
             self.hover=hit(self.targets,*self.loc(e))
             self.setCursor(Qt.IBeamCursor if self.hover else Qt.ArrowCursor)
@@ -231,6 +273,12 @@ class Paper(QLabel):
         if e.button()!=Qt.LeftButton:return
         if self.win.mode=='review' and not self.drag:return self.win.review.release(self,e)
         if self.win.mode=='grid':return self.win.gridtools.release(self,e)
+        if self.resizing or self.rotating:
+            self.mouseMoveEvent(e)
+            self.resizing=None;self.rotating=None
+            selected=self.selected_image()
+            if selected and self.temp!=selected[2]:self.win.change(self.temp)
+            return
         if self.drag:
             self.mouseMoveEvent(e)
             self.drag=None
@@ -243,7 +291,9 @@ class Paper(QLabel):
     def mouseDoubleClickEvent(self,e):
         if self.win.mode=='grid':
             self.win.tool('original');self.change_original(*self.loc(e));return
-        if self.osel>=0:return
+        if self.osel>=0:
+            if self.win.selected_image():self.win.image_size()
+            return
         if self.sel>=0:
             self.drag=None;self.win.modify()
         elif not self.win.mode:self.change_original(*self.loc(e))
@@ -267,13 +317,26 @@ class Paper(QLabel):
                 painter.drawRoundedRect(rect,3,3)
             painter.end()
         if self.win.pages and 0<=self.sel<len(self.win.page().marks):
-            m=self.temp if self.drag else self.win.page().marks[self.sel]
-            p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
-            w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
-        if self.win.pages and 0<=self.osel<len(getattr(self.win.page(),'objects',())):
-            m=self.temp if self.drag else self.win.page().objects[self.osel]
-            p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
-            w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
+            mark=self.win.page().marks[self.sel]
+            if mark.kind not in ('picture','pen'):
+                m=self.temp if self.drag else mark
+                p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
+                w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
+        if self.win.pages:
+            selected=self.selected_image()
+            if selected:
+                m=self.temp if (self.drag or self.resizing or self.rotating) else selected[2]
+                pts=handle_points(m,27/max(min(self.sx,self.sy),1e-6))
+                p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+                p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
+                p.drawPolygon(QPolygonF([QPointF(pts[k][0]*self.sx,pts[k][1]*self.sy) for k in ('nw','ne','se','sw')]))
+                p.setPen(QPen(QColor('#5f56ed'),1.2));p.setBrush(QColor('white'))
+                for name in ('nw','n','ne','e','se','sw','w','s'):
+                    hx,hy=pts[name];p.drawEllipse(QPointF(hx*self.sx,hy*self.sy),4.5,4.5)
+                nx,ny=pts['rot'];tx,ty=pts['n']
+                p.drawLine(QPointF(tx*self.sx,ty*self.sy),QPointF(nx*self.sx,ny*self.sy))
+                p.drawEllipse(QPointF(nx*self.sx,ny*self.sy),4.5,4.5)
+                p.end()
 
 class Window(QMainWindow):
     def __init__(self,light=False,document_only=False):
@@ -314,6 +377,8 @@ class Window(QMainWindow):
         self.fit_timer=QTimer(self);self.fit_timer.setSingleShot(True);self.fit_timer.timeout.connect(self.showpage)
         for key,fn in [('Ctrl+F',lambda:self.finder.show_find()),('F3',lambda:self.finder.jump(1)),('Shift+F3',lambda:self.finder.jump(-1)),('Ctrl+P',self.print_pages),('Ctrl+O',self.open),('Ctrl+S',self.saveas),('Ctrl+Z',self.undo),('Ctrl+Y',lambda:self.undo(True)),('Delete',self.remove_mark),('Escape',lambda:self.tool('')),('PgUp',lambda:self.go(self.idx-1)),('PgDown',lambda:self.go(self.idx+1))]:
             QShortcut(QKeySequence(key),self,activated=lambda k=key,f=fn:self.shortcut(k,f))
+        for key,fn in [('Ctrl+C',self.copy_image),('Ctrl+V',self.paste_image),('Ctrl+X',self.cut_image)]:
+            QShortcut(QKeySequence(key),self,activated=lambda k=key,f=fn:self.image_shortcut(k,f))
         from manual_context import DialogHelp, editor_topic
         if not hasattr(self.documents,'dialog_help'):
             self.documents.dialog_help=DialogHelp(self.documents)
@@ -367,6 +432,15 @@ class Window(QMainWindow):
                 c=self.inline.textCursor();c.deleteChar();return
             if not self.finish():return
         f()
+    def image_shortcut(self,key,fn):
+        focus=QApplication.focusWidget()
+        if focus is not None and focus is not self.paper and hasattr(focus,'copy'):
+            {'Ctrl+C':focus.copy,'Ctrl+X':getattr(focus,'cut',lambda:None),'Ctrl+V':focus.paste}[key]()
+            return
+        if key=='Ctrl+V':
+            md=QApplication.clipboard().mimeData()
+            if md is None or not (md.hasImage() or md.hasFormat('image/png')):return
+        fn()
     def finish(self,cancel=False):return finish(self,cancel)
     def guide_event(self,event,detail=''):
         if self.draft:self.draft.later()
@@ -442,7 +516,17 @@ class Window(QMainWindow):
         tb.addWidget(self.editbar);self.editbar.hide()
         self.markbar=QWidget();mb=box(self.markbar)
         mb.addWidget(button('',ui_text('修改'),self.modify,'accent'));mb.addWidget(button('',ui_text('移除'),self.remove_mark,'accent'))
-        tb.addWidget(self.markbar);tb.addStretch()
+        tb.addWidget(self.markbar)
+        self.imagebar=QWidget();ib=box(self.imagebar)
+        ib.addWidget(button('',ui_text('尺寸…'),self.image_size,'accent'))
+        ib.addWidget(button('',ui_text('左转 90°'),lambda:self.rotate_image(-90),'accent'))
+        ib.addWidget(button('',ui_text('右转 90°'),lambda:self.rotate_image(90),'accent'))
+        ib.addWidget(button('',ui_text('复制'),self.copy_image,'accent'))
+        ib.addWidget(button('',ui_text('粘贴'),self.paste_image,'accent'))
+        ib.addWidget(button('',ui_text('导出图片…'),self.export_image,'accent'))
+        ib.addWidget(button('',ui_text('删除'),self.delete_image,'accent'))
+        tb.addWidget(self.imagebar);self.imagebar.hide()
+        tb.addStretch()
         mid=box(None,False,0,0);main.addLayout(mid,1)
         side=bar(mid,'background:white',True,(0,10,0,8))
         self.side=side.parentWidget();self.side.setFixedWidth(186)
@@ -496,7 +580,7 @@ class Window(QMainWindow):
         self.review.mode(key=="review")
         if key and not self.finder.isHidden():self.finder.dismiss()
         for k,b in self.mirrors:b.setChecked(k==key)
-        self.context.setVisible(bool(self.inline or key in ('grid','review') or not self.markbar.isHidden()))
+        self.context.setVisible(bool(self.inline or key in ('grid','review') or not self.markbar.isHidden() or (hasattr(self,'imagebar') and not self.imagebar.isHidden())))
         self.paper.setCursor(Qt.CrossCursor if key else Qt.ArrowCursor)
         self.hint.setText(ui_text('在纸张上点击放置位置   ·   Esc 取消') if key else ui_text('拖动缩略图排序   ·   单击原文即可编辑   ·   Ctrl + P 打印'))
         if key=='grid':
@@ -629,7 +713,6 @@ class Window(QMainWindow):
                     sources.append(src)
                     if key:secrets.add(key)
                 pages=[p for src in sources for p in restore_reviews(src)]
-                from image_objects import attach_objects
                 pages=attach_objects(pages)
             if expected and (len(sources)!=1 or sources[0].content_hash!=expected):
                 self.warn(ui_text('文件内容不匹配，请重新关联原 PDF。'))
@@ -809,7 +892,9 @@ class Window(QMainWindow):
             self.guide_event(k)
     def modify(self):
         if self.paper.sel<0:return
-        m=self.page().marks[self.paper.sel];new=modify_review(self,m) if m.kind in TOOLS else edit(self,m.kind,m)
+        m=self.page().marks[self.paper.sel]
+        if m.kind in ('picture','pen'):return self.image_size()
+        new=modify_review(self,m) if m.kind in TOOLS else edit(self,m.kind,m)
         if new:self.change(self.clamp(replace(new,angle=m.angle),m.x,m.y))
     def change(self,m):
         pg=self.page()
@@ -826,7 +911,156 @@ class Window(QMainWindow):
         self.commit([replace(pg,marks=tuple(marks))])
         if m:self.paper.select(i);self.guide_event("adjust")
     def remove_mark(self):
-        if self.pages and self.paper.sel>=0:self.change(None)
+        if self.paper.osel>=0:self.delete_image();return
+        if self.pages and self.paper.sel>=0:
+            if self.page().marks[self.paper.sel].kind in ('picture','pen'):self.delete_image()
+            else:self.change(None)
+    def selected_image(self):
+        return self.paper.selected_image()
+    def image_size(self):
+        sel=self.selected_image()
+        if not sel:return
+        kind,index,m=sel
+        d=QDialog(self);d.setWindowTitle(ui_text('图片尺寸'));d.setMinimumWidth(340)
+        lay=box(d,True,18,12);form=QFormLayout()
+        w=QDoubleSpinBox();w.setDecimals(1);w.setRange(8,10000);w.setValue(m.w);w.setSuffix(' pt')
+        h=QDoubleSpinBox();h.setDecimals(1);h.setRange(8,10000);h.setValue(m.h);h.setSuffix(' pt')
+        angle=QDoubleSpinBox();angle.setDecimals(1);angle.setRange(-360,360);angle.setValue(m.angle);angle.setSuffix(' °')
+        lock=QCheckBox(ui_text('保持比例'));lock.setChecked(True)
+        form.addRow(ui_text('宽度'),w);form.addRow(ui_text('高度'),h);form.addRow(ui_text('角度'),angle);form.addRow('',lock)
+        lay.addLayout(form)
+        row=box();row.addStretch()
+        row.addWidget(button('',ui_text('取消'),d.reject));row.addWidget(button('',ui_text('确定'),d.accept,'primary'))
+        lay.addLayout(row)
+        ratio=m.w/max(m.h,1e-9);busy=[False]
+        def from_w(v):
+            if busy[0] or not lock.isChecked():return
+            busy[0]=True;h.setValue(max(8,v/ratio));busy[0]=False
+        def from_h(v):
+            if busy[0] or not lock.isChecked():return
+            busy[0]=True;w.setValue(max(8,v*ratio));busy[0]=False
+        w.valueChanged.connect(from_w);h.valueChanged.connect(from_h)
+        if not d.exec():return
+        nw=max(8,float(w.value()));nh=max(8,float(h.value()));na=float(angle.value())%360
+        new=replace(m,w=nw,h=nh,angle=na)
+        if (abs(nw-m.w)<1e-6 and abs(nh-m.h)<1e-6 and abs(na-m.angle)<1e-6):return
+        cx,cy=centre(m);bw,bh=new.box();new=replace(new,x=cx-bw/2,y=cy-bh/2)
+        self.change(new)
+    def rotate_image(self,delta):
+        sel=self.selected_image()
+        if not sel:return
+        m=sel[2];new=rotate_mark(m,m.angle+delta)
+        if new!=m:self.change(new)
+    def copy_image(self):
+        sel=self.selected_image()
+        if not sel:return
+        try:
+            from image_objects import image_png
+            import json
+            png=image_png(self.page(),sel[2])
+            md=QMimeData()
+            md.setData('image/png',QByteArray(png))
+            md.setData('application/x-xiaofan-image',QByteArray(json.dumps({'v':1,'w':sel[2].w,'h':sel[2].h,'angle':sel[2].angle}).encode('utf8')))
+            QApplication.clipboard().setMimeData(md)
+            self._paste_count=0
+            self.hint.setText(ui_text('图片已复制到剪贴板'))
+        except Exception as ex:self.warn(ex)
+    def cut_image(self):
+        if not self.selected_image():return
+        self.copy_image()
+        self.delete_image()
+    def paste_image(self):
+        if not self.pages:return
+        try:
+            import json
+            cb=QApplication.clipboard();md=cb.mimeData()
+            if md is None:return
+            img=cb.image()
+            if img.isNull() and md.hasFormat('image/png'):img=QImage.fromData(md.data('image/png'))
+            if img.isNull():
+                self.warn(ui_text('剪贴板中没有图片。'));return
+            buf=QBuffer();buf.open(QIODevice.WriteOnly);img.save(buf,'PNG');png=bytes(buf.data())
+            meta={}
+            if md.hasFormat('application/x-xiaofan-image'):
+                try:meta=json.loads(bytes(md.data('application/x-xiaofan-image')).decode('utf8'))
+                except (ValueError,UnicodeDecodeError):meta={}
+            if meta and meta.get('w') and meta.get('h'):
+                w=float(meta['w']);h=float(meta['h']);angle=float(meta.get('angle',0))
+            else:
+                w=min(600.0,float(img.width()));h=w*img.height()/max(img.width(),1);angle=0.0
+            w=max(8,w);h=max(8,h)
+            mark=Mark('picture',png,0,0,w,h,angle=angle)
+            bw,bh=mark.box()
+            pagew,pageh=self.page().size()
+            try:
+                view=self.area.viewport()
+                vx=self.area.horizontalScrollBar().value()+view.width()/2
+                vy=self.area.verticalScrollBar().value()+view.height()/2
+                cx=max(0,min(pagew,vx/max(self.paper.sx,1e-6))) if view.width()>2 else pagew/2
+                cy=max(0,min(pageh,vy/max(self.paper.sy,1e-6))) if view.height()>2 else pageh/2
+            except Exception:cx=pagew/2;cy=pageh/2
+            off=(getattr(self,'_paste_count',0)%5)*16
+            mark=replace(mark,x=cx-bw/2+off,y=cy-bh/2+off)
+            mark=self.clamp(mark,mark.x,mark.y)
+            pg=self.page();self.commit([replace(pg,marks=pg.marks+(mark,))])
+            self._paste_count=getattr(self,'_paste_count',0)+1
+            self.paper.select(len(self.page().marks)-1)
+            self.hint.setText(ui_text('已粘贴图片 · 可拖动、缩放、旋转'))
+        except Exception as ex:self.warn(ex)
+    def delete_image(self):
+        sel=self.selected_image()
+        if not sel:return
+        kind,index,m=sel
+        if kind=='object':
+            pg=self.page();objects=list(pg.objects);objects[index]=replace(m,kind='image-object-deleted')
+            self.commit([replace(pg,objects=tuple(objects))]);self.paper.select(-1)
+        else:self.change(None)
+    def export_image(self):
+        sel=self.selected_image()
+        if not sel:return
+        kind,index,m=sel
+        d=QDialog(self);d.setWindowTitle(ui_text('导出图片'))
+        lay=box(d,True,18,12);form=QFormLayout()
+        mode=QComboBox();mode.addItems([ui_text('原图像素（保留透明）'),ui_text('当前外观（按 DPI 渲染）')])
+        fmt=QComboBox();fmt.addItems(['PNG','JPEG','WebP'])
+        dpi=QSpinBox();dpi.setRange(72,1200);dpi.setValue(300);dpi.setSuffix(' DPI')
+        form.addRow(ui_text('内容'),mode);form.addRow(ui_text('格式'),fmt);form.addRow(ui_text('分辨率'),dpi)
+        lay.addLayout(form)
+        dpi.setEnabled(False);mode.currentIndexChanged.connect(lambda i:dpi.setEnabled(i==1))
+        row=box();row.addStretch()
+        row.addWidget(button('',ui_text('取消'),d.reject));row.addWidget(button('',ui_text('继续'),d.accept,'primary'))
+        lay.addLayout(row)
+        if not d.exec():return
+        ext=['.png','.jpg','.webp'][fmt.currentIndex()]
+        path=output_paths.save_file(self,ui_text('导出图片'),self.filename+ui_text('_第{0}页_图片').format(self.idx+1)+ext,'Images (*.png *.jpg *.webp)')[0]
+        if not path:return
+        path=Path(path)
+        if not path.suffix:path=path.with_suffix(ext)
+        try:
+            from PIL import Image
+            from io import BytesIO
+            if mode.currentIndex()==0:
+                png=image_png(self.page(),m)
+            else:
+                from engine import make_pdf,overlay
+                import pymupdf as mu
+                png=image_png(self.page(),m)
+                picture=replace(m,kind='picture',value=png,x=0,y=0)
+                bw,bh=picture.box()
+                def paint(c):
+                    overlay(c,[picture],bh);c.showPage()
+                data=make_pdf(bw,bh,paint)
+                with mu.open(stream=data,filetype='pdf') as doc:
+                    png=doc[0].get_pixmap(dpi=dpi.value(),alpha=True).tobytes('png')
+            im=Image.open(BytesIO(png))
+            if fmt.currentIndex()==0:
+                path.write_bytes(png)
+            elif fmt.currentIndex()==1:
+                bg=Image.new('RGB',im.size,'white');bg.paste(im,mask=im.convert('RGBA').getchannel('A'));bg.save(path,'JPEG',quality=92)
+            else:
+                im.convert('RGBA').save(path,'WEBP',quality=92,lossless=False)
+            self.hint.setText(ui_text('图片已导出：')+str(path))
+        except Exception as ex:self.warn(ex)
     def numbers(self):
         from reportlab.pdfbase import pdfmetrics
         n=len(self.pages);pages=[]

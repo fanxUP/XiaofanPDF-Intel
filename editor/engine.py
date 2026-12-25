@@ -81,6 +81,7 @@ class Source:
                 data=make_pdf(w*scale,h*scale,lambda c:c.drawImage(ImageReader(BytesIO(b)),0,0,w*scale,h*scale,mask='auto'))
         from hashlib import sha256
         self.content_hash=sha256(data).hexdigest()
+        self.data=data
         self.reader=PdfReader(BytesIO(data))
         if self.reader.is_encrypted: raise ValueError(ui_text('暂不支持加密 PDF，请先使用已解密的副本。'))
         if self.reader.trailer['/Root'].get('/AcroForm') and self.reader.get_fields():
@@ -102,7 +103,12 @@ class Mark:
     color:str='#20243b'
     angle:int=0
     def box(self):
-        return (self.h,self.w) if self.angle%180 else (self.w,self.h)
+        if self.angle%90==0:
+            return (self.h,self.w) if self.angle%180 else (self.w,self.h)
+        import math
+        a=math.radians(self.angle)
+        c=abs(math.cos(a));s=abs(math.sin(a))
+        return (self.w*c+self.h*s,self.w*s+self.h*c)
 
 @dataclass(frozen=True)
 class Page:
@@ -148,7 +154,7 @@ def export(pages):
         if item.rot: p.rotate(item.rot)
         if item.objects and not item.rot:
             from image_objects import apply_objects
-            apply_objects(p,item.objects)
+            apply_objects(p,item.objects,item.size()[1])
         if item.marks or item.stamp or item.folio:
             # A copied page may share a Contents reference with another page.
             # Give merge_transformed_page its own dictionary slot before editing.

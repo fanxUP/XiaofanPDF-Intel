@@ -89,15 +89,21 @@ ad-hoc 签名，再运行 verify-install / mac-check / qt-link-test，最后生�
 +        log=home/(version+'-x86_64'+'.log')
 ```
 
-1. **原 PDF 图片对象移动**（新增 `editor/image_objects.py`；`editor/engine.py` 的
+1. **原 PDF 图片对象编辑**（新增 `editor/image_objects.py`；`editor/engine.py` 的
    `Page.objects` 字段、`export()` 与 `render()`；`editor/app.py` 的 `Paper` 选择逻辑）。
-   在“选择”模式下可点选页面中已有的图片对象（扫描件里的印章、logo 等）并拖动。
-   它把位移写回原页面内容流里的图像 `cm` 矩阵，不重采样、不重排页面。
-   只处理未旋转、轴对齐、直接绘制在页面上且面积小于整页 90% 的图片；整页扫描底图会跳过。
+   在“选择”模式下可点选页面中已有的图片对象（扫描件里的印章、logo 等），
+   拖动移动、拖 8 个手柄缩放、拖旋转手柄任意角度旋转，也可以用工具条删除。
+   它把完整仿射变换写回原页面内容流里的图像 `cm` 矩阵，不重采样、不重排页面；
+   支持带旋转的 CTM，只处理直接绘制在页面上且面积小于整页 90% 的图片（整页扫描底图跳过）。
 2. **插入的图片/签名可保留为可编辑对象**（`editor/review_pdf.py`）。
    `picture` / `pen` 两种 Mark 另存时写入 `/XFReview` Stamp 批注（图片值做 base64），
-   重新打开时由 `restore_reviews()` 还原，因此在“选择”模式下仍可移动、改宽或删除。
+   重新打开时由 `restore_reviews()` 还原，因此在“选择”模式下仍可移动/缩放/旋转/删除。
    （PDF 原生批注、文字等其它类型的处理与官方一致。）
+3. **图片编辑交互**（`editor/app.py`）：选中图片后的工具条（尺寸…、左转/右转 90°、
+   复制、粘贴、导出图片…、删除）、8 个缩放手柄与旋转手柄、尺寸/角度对话框、
+   复制/粘贴的剪贴板 MIME 数据，以及导出 PNG/JPEG/WebP（原始像素或按 DPI 的当前外观）。
+   `editor/engine.py` 的 `Mark.box()` 现在支持任意角度；`review_pdf.py` 的 angle
+   校验放宽为 0–359。`editor/pdfops.py` 在裁剪后清空图片对象选择状态。
 
 另新增了本次构建用的脚本与依赖清单。旋转页面或裁剪后，原图对象的选择状态会被清空
 （重新打开文件即可重新识别）。

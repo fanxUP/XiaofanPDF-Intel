@@ -1,1 +1,1 @@
-8f27bccf649642784e5b0946f51728518dec0ddf83de8bbfba566874e9fc50ab  Xiaofan-PDF-Editor-1.9.0-macOS-x86_64.dmg
+de400fabeda0c0485b1d31643a1c93dd922a31da43bed0c1fe935079cf469a92  Xiaofan-PDF-Editor-1.9.0-macOS-x86_64.dmg

@@ -215,7 +215,7 @@ def crop(page,box):
     buf=BytesIO();writer.write(buf)
     left,top=box[:2]
     marks=tuple(replace(m,x=m.x-left*w,y=m.y-top*h) for m in page.marks)
-    return replace(page,src=Source(data=buf.getvalue()),index=0,rot=0,marks=marks)
+    return replace(page,src=Source(data=buf.getvalue()),index=0,rot=0,marks=marks,objects=())
 
 def photos(paths,paper,mode,margin,fit=0):
     from reportlab.lib.utils import ImageReader
@@ -262,4 +262,3 @@ def embedded(page,seen):
         if ext not in ('.jpg','.jpeg','.jp2','.png','.tif','.tiff','.bmp','.webp'):
             buf=BytesIO();item.image.convert('RGBA').save(buf,'PNG');data=buf.getvalue();ext='.png'
         yield ext,data
-

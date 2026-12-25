@@ -73,7 +73,7 @@ def read_mark(annot,page):
         rot,bounds,k,val,x,y,w,h,size,color,angle=json.loads(s)
         if rot!=page.rotation%360 or len(bounds)!=4 or len(annot['/Rect'])!=4:return
         if any(not abs(a-float(b))<.02 for a,b in zip(bounds,annot['/Rect'])):return
-        if (k not in TOOLS and k not in PERSIST) or type(size)!=int or not 1<=size<=150 or angle not in (0,90,180,270):return
+        if (k not in TOOLS and k not in PERSIST) or type(size)!=int or not 1<=size<=150 or not isinstance(angle,(int,float)) or not 0<=angle<360:return
         if not re.fullmatch('#[0-9a-fA-F]{6}',color):return
         if not all(math.isfinite(v) and abs(v)<100000 for v in (x,y,w,h)) or min(w,h)<=0:return
         if k in PERSIST:
