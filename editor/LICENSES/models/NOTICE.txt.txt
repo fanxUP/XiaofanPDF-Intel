@@ -1,0 +1,7 @@
+PaddleOCR models from RapidAI/RapidOCR (Apache License 2.0).
+Modified for Xiaofan PDF Editor: offline weight-only signed 8-bit per-channel quantization with dequantization in the ONNX graph.
+multi.onnx = PP-OCRv6_rec_small.onnx
+ko.onnx = korean_PP-OCRv5_rec_mobile.onnx
+ru.onnx = eslav_PP-OCRv5_rec_mobile.onnx
+Source registry: https://github.com/RapidAI/RapidOCR/blob/main/python/rapidocr/default_models.yaml
+ModelScope RapidAI/RapidOCR release v3.10.0. See LICENSE and MODEL_LICENSES.md.

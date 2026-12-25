@@ -1,0 +1,11 @@
+--- a/editor/startup_health.py
++++ b/editor/startup_health.py
+@@ -54,7 +54,7 @@
+     try:
+         home=Path(os.environ['LOCALAPPDATA'])/'XiaofanPDF-OSS'/'Diagnostics'
+         home.mkdir(parents=True,exist_ok=True)
+-        log=home/(version+'-arm64'+'.log')
++        log=home/(version+'-x86_64'+'.log')
+         if log.exists() and log.stat().st_size>=65536:log.replace(log.with_suffix('.old'))
+     except (KeyError,OSError):pass
+     note('boot')

@@ -1,0 +1,29 @@
+RapidAI/RapidOCR v3.10.0 / PaddleOCR. Apache-2.0. See MODEL_LICENSES.md.txt and NOTICE.txt.txt.
+Original inputs. Detection and classification are unchanged and renamed by the wheel.
+Recognition weights are modified by quantize.py (ONNX 1.17.0, NumPy 2.5.5). Output hashes in THIRD_PARTY.md.
+
+eslav_PP-OCRv5_rec_mobile.onnx
+08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile.onnx
+
+korean_PP-OCRv5_rec_mobile.onnx
+cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx
+
+PP-OCRv6_rec_small.onnx
+6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx
+
+ch_PP-OCRv4_det_infer.onnx
+d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/det/ch_PP-OCRv4_det_mobile.onnx
+
+ch_ppocr_mobile_v2.0_cls_infer.onnx
+e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx
+
+The v3.10.0 notice enumerates a subset. For all five inputs see the registry-wide clarification by RapidAI:
+https://github.com/RapidAI/RapidOCR/blob/1b9573d0ed566141a4158226094b3be934bd4a9c/python/MODEL_LICENSES.md
+SHA256 7eb62bd5765467f8b6f1b610054b414c0e21cb9e32b1b70fb487b13363e6798a (MODEL_LICENSES.md.txt)
+https://github.com/RapidAI/RapidOCR/blob/1b9573d0ed566141a4158226094b3be934bd4a9c/python/rapidocr/default_models.yaml
+SHA256 90e0159dead16c21adbf000014a46043c981ae097f041d92d8b19a52c2f2ed9a (default_models.yaml, identical to the v3.10.0 registry)
