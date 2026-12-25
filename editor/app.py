@@ -160,13 +160,17 @@ class Reader(QScrollArea):
 
 class Paper(QLabel):
     def __init__(self,win):
-        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.setMouseTracking(True);self.hover=None;self.targets=[]
+        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.osel=-1;self.setMouseTracking(True);self.hover=None;self.targets=[]
     def loc(self,e):
         return e.position().x()/self.sx,e.position().y()/self.sy
     def select(self,i):
-        self.sel=i;self.drag=None;self.update()
+        self.sel=i;self.osel=-1;self.drag=None;self.update()
         self.win.markbar.setVisible(i>=0)
         self.win.context.setVisible(bool(i>=0 or self.win.inline or self.win.mode in ('grid','review')))
+    def select_object(self,i):
+        self.sel=-1;self.osel=i;self.drag=None;self.update()
+        self.win.markbar.setVisible(False)
+        self.win.context.setVisible(False)
     def mousePressEvent(self,e):
         if e.button()!=Qt.LeftButton:return
         w=self.win
@@ -181,6 +185,15 @@ class Paper(QLabel):
                 pad=3 if m.kind in TOOLS else 0
                 if QRectF(m.x,m.y,*m.box()).adjusted(-pad,-pad,pad,pad).contains(x,y):
                     self.select(i);self.drag=(x-m.x,y-m.y);self.temp=m;return
+        if not w.mode:
+            # Existing page images (for example a scanned seal) are page
+            # content rather than overlay marks.  They are selectable in the
+            # normal selection mode as well.
+            for i,o in reversed(list(enumerate(getattr(w.page(),'objects',())))):
+                if QRectF(o.x,o.y,*o.box()).contains(x,y):
+                    self.select_object(i);self.drag=(x-o.x,y-o.y);self.temp=o
+                    w.hint.setText(ui_text('已选中图片 · 按住拖动移动 · Esc 取消'))
+                    return
         if w.mode=='review':return w.review.press(self,e)
         if w.mode=='grid':return w.gridtools.press(self,e)
         if w.mode=='original':
@@ -221,13 +234,16 @@ class Paper(QLabel):
         if self.drag:
             self.mouseMoveEvent(e)
             self.drag=None
-            if self.temp!=self.win.page().marks[self.sel]:
+            current=(self.win.page().objects[self.osel] if self.osel>=0
+                     else self.win.page().marks[self.sel] if self.sel>=0 else None)
+            if current is not None and self.temp!=current:
                 review=self.win.mode=='review'
                 self.win.change(self.temp)
                 if review:self.win.tool('review')
     def mouseDoubleClickEvent(self,e):
         if self.win.mode=='grid':
             self.win.tool('original');self.change_original(*self.loc(e));return
+        if self.osel>=0:return
         if self.sel>=0:
             self.drag=None;self.win.modify()
         elif not self.win.mode:self.change_original(*self.loc(e))
@@ -252,6 +268,10 @@ class Paper(QLabel):
             painter.end()
         if self.win.pages and 0<=self.sel<len(self.win.page().marks):
             m=self.temp if self.drag else self.win.page().marks[self.sel]
+            p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
+            w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
+        if self.win.pages and 0<=self.osel<len(getattr(self.win.page(),'objects',())):
+            m=self.temp if self.drag else self.win.page().objects[self.osel]
             p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
             w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
 
@@ -609,6 +629,8 @@ class Window(QMainWindow):
                     sources.append(src)
                     if key:secrets.add(key)
                 pages=[p for src in sources for p in restore_reviews(src)]
+                from image_objects import attach_objects
+                pages=attach_objects(pages)
             if expected and (len(sources)!=1 or sources[0].content_hash!=expected):
                 self.warn(ui_text('文件内容不匹配，请重新关联原 PDF。'))
                 return False
@@ -790,7 +812,15 @@ class Window(QMainWindow):
         m=self.page().marks[self.paper.sel];new=modify_review(self,m) if m.kind in TOOLS else edit(self,m.kind,m)
         if new:self.change(self.clamp(replace(new,angle=m.angle),m.x,m.y))
     def change(self,m):
-        i=self.paper.sel;pg=self.page();marks=list(pg.marks)
+        pg=self.page()
+        if self.paper.osel>=0 and self.paper.sel<0:
+            i=self.paper.osel;objects=list(pg.objects)
+            if m:objects[i]=m
+            else:objects.pop(i)
+            self.commit([replace(pg,objects=tuple(objects))])
+            if m:self.paper.select_object(i);self.guide_event("adjust")
+            return
+        i=self.paper.sel;marks=list(pg.marks)
         if m:marks[i]=m
         else:marks.pop(i)
         self.commit([replace(pg,marks=tuple(marks))])

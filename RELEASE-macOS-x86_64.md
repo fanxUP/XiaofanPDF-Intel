@@ -19,14 +19,17 @@ Intel Mac（macOS 26.7.4，x86_64）上编译。上游官方只发布 Apple 芯�
   macOS x86_64 wheel，改用提供 x86_64/universal2 wheel 的兼容版本。
 - OpenCV 4.12.0.88 用官方 `build-cv.sh` 的 x86_64 变体从源码编译（无 IPP、无 FFmpeg）。
 - 其余依赖版本与官方一致；MI-GAN 权重与 OCR 模型来自官方发布包。
-- 应用源码只改了一行诊断日志后缀（`-arm64` → `-x86_64`），完整 diff 在仓库
-  `docs/x86_64-changes.patch`。
+- 诊断日志后缀改为 `x86_64`；另新增图片编辑能力：**在“选择”模式点击原有的图片对象
+  （如扫描合同里的印章）即可拖动**；用“图片/签名”工具插入并另存的图片重新打开后
+  仍可选中、移动、改宽或删除。完整 diff 在仓库 `docs/x86_64-changes.patch`。
 
 ## 已验证
 
 - `--self-test` 默认、`XF_QA_LANGUAGES=1`、`XF_QA_REPAIR=1`、`XF_QA_PERMISSIONS=1` 全部通过。
 - `--verify-install`、`--qt-link-test 6.8.3`、`--mac-check`（cocoa，2 页）通过。
 - 实际启动 GUI，打开 3 页合同副本、搜索文字、编辑并另存成功。
+- 扫描合同第 3 页的原始印章可作为图片对象选中并拖动；另存后重新打开，位置保持。
+- 图片/签名插入后另存，重新打开仍能还原为可编辑 Mark（移动、改宽、删除）。
 - OCR、可搜索 PDF、PDF→Word/Excel/PPT、Word→PDF、压缩、水印/页码、合并拆分、批注、
   图片签名、本地打印到 PDF 均已在本机验证。
 
@@ -36,4 +39,4 @@ Intel Mac（macOS 26.7.4，x86_64）上编译。上游官方只发布 Apple 芯�
 ## 校验
 
 `Xiaofan-PDF-Editor-1.9.0-macOS-x86_64.dmg` 的 SHA-256：
-`c0fb34eed0f06ae09b978cb14e8b0fdc89e4511716a9304874330f1faddf76b1`
+`8f27bccf649642784e5b0946f51728518dec0ddf83de8bbfba566874e9fc50ab`

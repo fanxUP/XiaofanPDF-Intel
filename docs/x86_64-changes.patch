@@ -9,3 +9,367 @@
          if log.exists() and log.stat().st_size>=65536:log.replace(log.with_suffix('.old'))
      except (KeyError,OSError):pass
      note('boot')
+--- a/editor/review_pdf.py
++++ b/editor/review_pdf.py
+@@ -1,10 +1,20 @@
+ """Portable stamp appearances for Save As. Printing uses the normal flattened overlay."""
+ from dataclasses import replace
+ from io import BytesIO
+-import json,math,re
++import base64,binascii,json,math,re
+ from engine import Source,Mark,make_pdf,overlay,export
+ from review import TOOLS
++from languages import ui_text
+ 
++# These are picture marks that were also inserted by the editor. Keep them as
++# editable annotations on Save As so a reopened file can still select and move
++# them, like the text and review marks above. Other inserted marks (for
++# example added text) are still flattened into the page as before.
++PERSIST = frozenset(('picture','pen'))
++
++def stored_value(mark):
++    return base64.b64encode(mark.value).decode('ascii') if mark.kind in PERSIST else mark.value
++
+ def N(value):
+     from pypdf.generic import NameObject
+     from pypdf.generic import NameObject
+@@ -22,8 +32,8 @@
+     from pypdf.generic import NumberObject
+     from pypdf.generic import TextStringObject
+     from pypdf.generic import ArrayObject
+-    if not any(m.kind in TOOLS for pg in pages for m in pg.marks):return export(pages)
+-    raw=export([replace(pg,marks=tuple(m for m in pg.marks if m.kind not in TOOLS)) for pg in pages])
++    if not any(m.kind in TOOLS or m.kind in PERSIST for pg in pages for m in pg.marks):return export(pages)
++    raw=export([replace(pg,marks=tuple(m for m in pg.marks if m.kind not in TOOLS and m.kind not in PERSIST)) for pg in pages])
+     writer=PdfWriter(clone_from=BytesIO(raw))
+     # Each appearance has its own resources. Keep the originating readers alive
+     # until all font and alpha resources have been cloned.
+@@ -33,7 +43,7 @@
+         rot=p.rotation%360
+         a,b,c,d,l,h={0:(1,0,0,1,x,y),90:(0,1,-1,0,r,y),180:(-1,0,0,-1,r,t),270:(0,-1,1,0,x,t)}[rot]
+         for m in pg.marks:
+-            if m.kind not in TOOLS:continue
++            if m.kind not in TOOLS and m.kind not in PERSIST:continue
+             w,ht=m.box()
+             def paint(canvas):
+                 overlay(canvas,[replace(m,x=0,y=0)],ht);canvas.showPage()
+@@ -46,10 +56,11 @@
+             left=a*u+c*v+l;bottom=b*u+d*v+h
+             right=left+a*w+c*ht;top=bottom+b*w+d*ht
+             bounds=[min(left,right),min(bottom,top),max(left,right),max(bottom,top)]
+-            values=[rot,bounds,m.kind,m.value,m.x,m.y,m.w,m.h,m.size,m.color,m.angle]
++            values=[rot,bounds,m.kind,stored_value(m),m.x,m.y,m.w,m.h,m.size,m.color,m.angle]
++            caption=m.value if m.kind=='note' else TOOLS[m.kind] if m.kind in TOOLS else ui_text('签名') if m.kind=='pen' else ui_text('图片')
+             stamp=DictionaryObject({N('/Type'):N('/Annot'),N('/Subtype'):N('/Stamp'),N('/F'):NumberObject(4),
+                 N('/Rect'):array(bounds),N('/AP'):DictionaryObject({N('/N'):writer._add_object(form)}),
+-                N('/Contents'):TextStringObject(m.value if m.kind=='note' else TOOLS[m.kind]),
++                N('/Contents'):TextStringObject(caption),
+                 N('/XFReview'):TextStringObject(json.dumps(values,separators=(',',':')))})
+             if '/Annots' not in p:p[N('/Annots')]=ArrayObject()
+             p['/Annots'].get_object().append(writer._add_object(stamp))
+@@ -58,14 +69,18 @@
+ def read_mark(annot,page):
+     try:
+         s=annot.get('/XFReview')
+-        if annot.get('/Subtype')!='/Stamp' or not isinstance(s,str) or len(s)>3000000:return
++        if annot.get('/Subtype')!='/Stamp' or not isinstance(s,str) or len(s)>30000000:return
+         rot,bounds,k,val,x,y,w,h,size,color,angle=json.loads(s)
+         if rot!=page.rotation%360 or len(bounds)!=4 or len(annot['/Rect'])!=4:return
+         if any(not abs(a-float(b))<.02 for a,b in zip(bounds,annot['/Rect'])):return
+-        if k not in TOOLS or type(size)!=int or not 1<=size<=150 or angle not in (0,90,180,270):return
++        if (k not in TOOLS and k not in PERSIST) or type(size)!=int or not 1<=size<=150 or angle not in (0,90,180,270):return
+         if not re.fullmatch('#[0-9a-fA-F]{6}',color):return
+         if not all(math.isfinite(v) and abs(v)<100000 for v in (x,y,w,h)) or min(w,h)<=0:return
+-        if k=='note':
++        if k in PERSIST:
++            if not isinstance(val,str) or not val or len(val)>20000000:return
++            val=base64.b64decode(val,validate=True)
++            if not val:return
++        elif k=='note':
+             if not isinstance(val,str) or val!=annot.get('/Contents') or len(val)>30000:return
+         elif k!='highlight':
+             if not isinstance(val,list) or not 2<=len(val)<=60000:return
+@@ -73,7 +88,7 @@
+             val=tuple(map(tuple,val))
+         else:val=()
+         return Mark(k,val,x,y,w,h,size,color,angle)
+-    except (ValueError,TypeError,KeyError,OverflowError,RecursionError):return
++    except (ValueError,TypeError,KeyError,OverflowError,RecursionError,binascii.Error):return
+ 
+ def restore_reviews(src):
+     from pypdf import PdfWriter
+@@ -95,4 +110,3 @@
+     buf=BytesIO();writer.write(buf)
+     clean=Source(src.path,buf.getvalue())
+     return [replace(pg,marks=tuple(restored.get(i,{}).values())) for i,pg in enumerate(clean.pages())]
+-
+--- a/editor/engine.py
++++ b/editor/engine.py
+@@ -112,12 +112,13 @@
+     marks:tuple=()
+     stamp:object=None
+     folio:object=None
++    objects:tuple=()
+     def size(self):
+         w,h=self.src.doc.get_page_size(self.index)
+         return (h,w) if self.rot%180 else (w,h)
+     def turn(self):
+         h=self.size()[1]
+-        return replace(self,rot=(self.rot+90)%360,marks=tuple(replace(m,x=h-m.y-m.box()[1],y=m.x,angle=(m.angle+90)%360) for m in self.marks))
++        return replace(self,rot=(self.rot+90)%360,marks=tuple(replace(m,x=h-m.y-m.box()[1],y=m.x,angle=(m.angle+90)%360) for m in self.marks),objects=())
+ 
+ def overlay(c,marks,h):
+     from reportlab.lib.utils import ImageReader
+@@ -145,6 +146,9 @@
+     for item in pages:
+         p=writer.add_page(item.src.reader.pages[item.index])
+         if item.rot: p.rotate(item.rot)
++        if item.objects and not item.rot:
++            from image_objects import apply_objects
++            apply_objects(p,item.objects)
+         if item.marks or item.stamp or item.folio:
+             # A copied page may share a Contents reference with another page.
+             # Give merge_transformed_page its own dictionary slot before editing.
+@@ -167,7 +171,7 @@
+ 
+ def render(page,scale):
+     import pypdfium2 as pdf
+-    layered=bool(page.marks or page.stamp or page.folio)
++    layered=bool(page.marks or page.stamp or page.folio or page.objects)
+     doc=pdf.PdfDocument(export([page])) if layered else page.src.doc
+     p=doc[0 if layered else page.index]
+     try:
+--- a/editor/app.py
++++ b/editor/app.py
+@@ -160,13 +160,17 @@
+ 
+ class Paper(QLabel):
+     def __init__(self,win):
+-        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.setMouseTracking(True);self.hover=None;self.targets=[]
++        super().__init__();self.win=win;self.drag=None;self.sel=-1;self.osel=-1;self.setMouseTracking(True);self.hover=None;self.targets=[]
+     def loc(self,e):
+         return e.position().x()/self.sx,e.position().y()/self.sy
+     def select(self,i):
+-        self.sel=i;self.drag=None;self.update()
++        self.sel=i;self.osel=-1;self.drag=None;self.update()
+         self.win.markbar.setVisible(i>=0)
+         self.win.context.setVisible(bool(i>=0 or self.win.inline or self.win.mode in ('grid','review')))
++    def select_object(self,i):
++        self.sel=-1;self.osel=i;self.drag=None;self.update()
++        self.win.markbar.setVisible(False)
++        self.win.context.setVisible(False)
+     def mousePressEvent(self,e):
+         if e.button()!=Qt.LeftButton:return
+         w=self.win
+@@ -181,6 +185,15 @@
+                 pad=3 if m.kind in TOOLS else 0
+                 if QRectF(m.x,m.y,*m.box()).adjusted(-pad,-pad,pad,pad).contains(x,y):
+                     self.select(i);self.drag=(x-m.x,y-m.y);self.temp=m;return
++        if not w.mode:
++            # Existing page images (for example a scanned seal) are page
++            # content rather than overlay marks.  They are selectable in the
++            # normal selection mode as well.
++            for i,o in reversed(list(enumerate(getattr(w.page(),'objects',())))):
++                if QRectF(o.x,o.y,*o.box()).contains(x,y):
++                    self.select_object(i);self.drag=(x-o.x,y-o.y);self.temp=o
++                    w.hint.setText(ui_text('已选中图片 · 按住拖动移动 · Esc 取消'))
++                    return
+         if w.mode=='review':return w.review.press(self,e)
+         if w.mode=='grid':return w.gridtools.press(self,e)
+         if w.mode=='original':
+@@ -221,13 +234,16 @@
+         if self.drag:
+             self.mouseMoveEvent(e)
+             self.drag=None
+-            if self.temp!=self.win.page().marks[self.sel]:
++            current=(self.win.page().objects[self.osel] if self.osel>=0
++                     else self.win.page().marks[self.sel] if self.sel>=0 else None)
++            if current is not None and self.temp!=current:
+                 review=self.win.mode=='review'
+                 self.win.change(self.temp)
+                 if review:self.win.tool('review')
+     def mouseDoubleClickEvent(self,e):
+         if self.win.mode=='grid':
+             self.win.tool('original');self.change_original(*self.loc(e));return
++        if self.osel>=0:return
+         if self.sel>=0:
+             self.drag=None;self.win.modify()
+         elif not self.win.mode:self.change_original(*self.loc(e))
+@@ -254,6 +270,10 @@
+             m=self.temp if self.drag else self.win.page().marks[self.sel]
+             p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
+             w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
++        if self.win.pages and 0<=self.osel<len(getattr(self.win.page(),'objects',())):
++            m=self.temp if self.drag else self.win.page().objects[self.osel]
++            p=QPainter(self);p.setPen(QPen(QColor('#5f56ed'),1.5,Qt.DashLine))
++            w,h=m.box();p.drawRect(QRectF(m.x*self.sx,m.y*self.sy,w*self.sx,h*self.sy))
+ 
+ class Window(QMainWindow):
+     def __init__(self,light=False,document_only=False):
+@@ -609,6 +629,8 @@
+                     sources.append(src)
+                     if key:secrets.add(key)
+                 pages=[p for src in sources for p in restore_reviews(src)]
++                from image_objects import attach_objects
++                pages=attach_objects(pages)
+             if expected and (len(sources)!=1 or sources[0].content_hash!=expected):
+                 self.warn(ui_text('文件内容不匹配，请重新关联原 PDF。'))
+                 return False
+@@ -790,7 +812,15 @@
+         m=self.page().marks[self.paper.sel];new=modify_review(self,m) if m.kind in TOOLS else edit(self,m.kind,m)
+         if new:self.change(self.clamp(replace(new,angle=m.angle),m.x,m.y))
+     def change(self,m):
+-        i=self.paper.sel;pg=self.page();marks=list(pg.marks)
++        pg=self.page()
++        if self.paper.osel>=0 and self.paper.sel<0:
++            i=self.paper.osel;objects=list(pg.objects)
++            if m:objects[i]=m
++            else:objects.pop(i)
++            self.commit([replace(pg,objects=tuple(objects))])
++            if m:self.paper.select_object(i);self.guide_event("adjust")
++            return
++        i=self.paper.sel;marks=list(pg.marks)
+         if m:marks[i]=m
+         else:marks.pop(i)
+         self.commit([replace(pg,marks=tuple(marks))])
+--- /dev/null
++++ b/editor/image_objects.py
+@@ -0,0 +1,138 @@
++"""Select and move raster image objects that already belong to a PDF page.
++
++An image placed by another program (for example a scanned contract's seal) is
++part of the page content stream.  Small, unrotated images drawn directly by a
++page are exposed as ``Page.objects`` marks.  Moving such a mark changes it in
++the existing page content stream; it does not flatten or rebuild the page.
++"""
++from math import isfinite
++
++def multiply(m, n):
++    """Compose two PDF affine matrices (``m`` is applied after ``n``)."""
++    a,b,c,d,e,f=m
++    A,B,C,D,E,F=n
++    return (a*A+c*B, b*A+d*B, a*C+c*D, b*C+d*D, a*E+c*F+e, b*E+d*F+f)
++
++def inverse(m):
++    a,b,c,d,e,f=m
++    det=a*d-b*c
++    if abs(det)<1e-12:
++        raise ValueError('singular image matrix')
++    A=d/det; B=-b/det; C=-c/det; D=a/det
++    return (A,B,C,D,-(A*e+C*f),-(B*e+D*f))
++
++def _resolved(value):
++    return value.get_object() if hasattr(value, 'get_object') else value
++
++def _image_names(page):
++    """Resource names which are image XObjects directly on this page."""
++    try:
++        resources=_resolved(page['/Resources'])
++        xobjects=_resolved(resources.get('/XObject') or {})
++        return {str(name) for name,ref in xobjects.items()
++                if str(_resolved(ref).get('/Subtype'))=='/Image'}
++    except Exception:
++        return set()
++
++def _ctm_before(ops, stop):
++    """Current user-space CTM immediately before operation ``stop``."""
++    ctm=(1,0,0,1,0,0)
++    stack=[]
++    for args,op in ops[:stop+1]:
++        if op==b'q':
++            stack.append(ctm)
++        elif op==b'Q':
++            if stack:ctm=stack.pop()
++        elif op==b'cm':
++            try:ctm=multiply(ctm,tuple(float(v) for v in args))
++            except (TypeError,ValueError,OverflowError):return None
++    return ctm
++
++def page_objects(page):
++    """Image objects for which this page offers direct, reliable dragging."""
++    if page.rot:
++        return ()
++    try:
++        p=page.src.reader.pages[page.index]
++        ops=p.get_contents().operations
++        names=_image_names(p)
++    except Exception:
++        return ()
++    if not names:
++        return ()
++    width,height=page.size()
++    found=[]
++    for i,(args,op) in enumerate(ops):
++        if op!=b'Do' or not args or str(args[0]) not in names:
++            continue
++        ctm=_ctm_before(ops,i)
++        if not ctm:
++            continue
++        a,b,c,d,e,f=ctm
++        # Only axis-aligned placements can be translated by a page-space
++        # offset without also solving rotation / mirroring in the content.
++        if abs(b)>1e-4 or abs(c)>1e-4 or a<=0 or d<=0:
++            continue
++        w=a; h=d
++        if w<8 or h<8 or not all(isfinite(v) for v in (w,h,e,f)):
++            continue
++        # The page's own background scan covers the whole page.  Leave it
++        # alone; seals, signatures, logos and photos remain selectable.
++        if w*h>=width*height*.9:
++            continue
++        left=e; top=height-(f+h)
++        if left+w<0 or top+h<0 or left>width or top>height:
++            continue
++        from engine import Mark
++        found.append(Mark('image-object',(str(args[0]),i,ctm,left,top),left,top,w,h))
++    return tuple(found)
++
++def attach_objects(pages):
++    """Add selectable image objects to freshly loaded pages (idempotent)."""
++    from dataclasses import replace
++    result=[]
++    for page in pages:
++        current=getattr(page,'objects',())
++        if not current:
++            current=page_objects(page)
++        result.append(replace(page,objects=tuple(current)) if current else page)
++    return result
++
++def apply_objects(pdf_page, objects):
++    """Apply the moves of ``image-object`` marks to a pypdf page, in place."""
++    from pypdf.generic import FloatObject
++    moves=[]
++    for mark in objects:
++        if getattr(mark,'kind',None)!='image-object':
++            continue
++        try:
++            name,index,ctm,left,top=mark.value
++            dx=float(mark.x)-float(left); dy=float(mark.y)-float(top)
++            if abs(dx)<.005 and abs(dy)<.005:
++                continue
++            if not all(isfinite(v) for v in (dx,dy)) or abs(dx)>100000 or abs(dy)>100000:
++                continue
++            # Mark coordinates use a top-left origin; PDF user space is y-up.
++            translation=(1,0,0,1,dx,-dy)
++            operand=multiply(multiply(inverse(ctm),translation),ctm)
++            moves.append((int(index),name,operand))
++        except (TypeError,ValueError,KeyError,OverflowError):
++            continue
++    if not moves:
++        return
++    try:
++        contents=pdf_page.get_contents()
++        if contents is None:return
++        ops=contents.operations
++        # Insert from the end so earlier recorded operation indices stay valid.
++        for index,name,operand in sorted(moves,key=lambda item:item[0],reverse=True):
++            if not 0<=index<len(ops):continue
++            args,op=ops[index]
++            if op!=b'Do' or not args or str(args[0])!=name:continue
++            do=(list(args),op)
++            ctm_args=[FloatObject(v) for v in operand]
++            ops[index:index+1]=[([],b'q'),(ctm_args,b'cm'),do,([],b'Q')]
++        pdf_page.replace_contents(contents)
++    except Exception:
++        # A structurally unusual page simply keeps its original placement.
++        return

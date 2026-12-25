@@ -112,12 +112,13 @@ class Page:
     marks:tuple=()
     stamp:object=None
     folio:object=None
+    objects:tuple=()
     def size(self):
         w,h=self.src.doc.get_page_size(self.index)
         return (h,w) if self.rot%180 else (w,h)
     def turn(self):
         h=self.size()[1]
-        return replace(self,rot=(self.rot+90)%360,marks=tuple(replace(m,x=h-m.y-m.box()[1],y=m.x,angle=(m.angle+90)%360) for m in self.marks))
+        return replace(self,rot=(self.rot+90)%360,marks=tuple(replace(m,x=h-m.y-m.box()[1],y=m.x,angle=(m.angle+90)%360) for m in self.marks),objects=())
 
 def overlay(c,marks,h):
     from reportlab.lib.utils import ImageReader
@@ -145,6 +146,9 @@ def export(pages):
     for item in pages:
         p=writer.add_page(item.src.reader.pages[item.index])
         if item.rot: p.rotate(item.rot)
+        if item.objects and not item.rot:
+            from image_objects import apply_objects
+            apply_objects(p,item.objects)
         if item.marks or item.stamp or item.folio:
             # A copied page may share a Contents reference with another page.
             # Give merge_transformed_page its own dictionary slot before editing.
@@ -167,7 +171,7 @@ def export(pages):
 
 def render(page,scale):
     import pypdfium2 as pdf
-    layered=bool(page.marks or page.stamp or page.folio)
+    layered=bool(page.marks or page.stamp or page.folio or page.objects)
     doc=pdf.PdfDocument(export([page])) if layered else page.src.doc
     p=doc[0 if layered else page.index]
     try:

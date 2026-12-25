@@ -4,11 +4,15 @@
 上游官方只发布 Apple 芯片（arm64）的 macOS 包；这个仓库是社区在本机从官方源码编译的 Intel 版，
 **不是官方发行版，也不受上游支持**。原始应用代码 © 小范共享，按 AGPL-3.0-only 授权。
 
+> **intel.2 更新**：在“选择”模式点击原 PDF 里的图片（例如扫描合同的印章）即可拖动；
+> 用“图片/签名”工具插入的图片另存后重新打开，也仍可选中、移动、改宽或删除。
+> 对应 Release：[`v1.9.0-intel.2`](https://github.com/fanxUP/XiaofanPDF-Intel/releases/tag/v1.9.0-intel.2)。
+
 ## 下载与安装
 
 - 最新安装包：[Releases](https://github.com/fanxUP/XiaofanPDF-Intel/releases/latest)
 - 当前 DMG：`Xiaofan-PDF-Editor-1.9.0-macOS-x86_64.dmg`（约 278 MB）
-- SHA-256：`c0fb34eed0f06ae09b978cb14e8b0fdc89e4511716a9304874330f1faddf76b1`
+- SHA-256：`8f27bccf649642784e5b0946f51728518dec0ddf83de8bbfba566874e9fc50ab`
   （同 `SHA256SUMS-x86_64.txt`）
 
 安装步骤：
@@ -29,7 +33,7 @@
 | `requirements-mac.txt` / `requirements-mac-x86_64.txt` | 官方依赖锁定 / 本次实际使用的依赖 |
 | `docs/INTEL-X86_64.md` | Intel 版构建步骤与差异说明 |
 | `docs/VERIFICATION.md` | 自动化与功能验证记录 |
-| `docs/x86_64-changes.patch` | 应用源码的唯一改动（诊断日志后缀 arm64 → x86_64） |
+| `docs/x86_64-changes.patch` | 相对官方 v1.9.0 的全部源码改动（Intel 适配 + 本仓库新增的图片对象编辑） |
 
 ## 与官方 1.9.0 的差异
 
@@ -38,7 +42,20 @@
   macOS x86_64 wheel，改用最后提供 x86_64 wheel 的兼容版本。
 - OpenCV 4.12.0.88 用官方构建脚本的 x86_64 变体从源码编译（无 IPP、无 FFmpeg）。
 - 其余依赖版本与官方一致；MI-GAN 模型与 OCR 模型来自官方发布包。
-- 应用源码仅改了一行诊断日志的架构后缀；完整 diff 见 `docs/x86_64-changes.patch`。
+- 相对官方 1.9.0，应用源码除了一行诊断日志架构后缀外，新增了两项图片编辑能力（见下）。
+
+## Intel 版新增的图片编辑能力
+
+- **选中并拖动原 PDF 里的图片对象**：在“选择”模式（打开文件后的默认模式）点击图片，
+  出现虚线框后按住拖动即可。扫描合同第 3 页的印章现在可以这样移动，不再需要裁掉重贴。
+  该功能针对直接绘制在页面上、未旋转、非整页底图的图片对象（印章、签名、logo、照片）；
+  整页扫描底图会被忽略。目前仅支持移动（不支持缩放/删除）。
+- **插入的图片/签名另存后仍可编辑**：用“图片”或“签名”工具加入并另存为 PDF 的图片，
+  重新打开后仍能在“选择”模式下选中、拖动、双击改宽或按 Delete 删除
+  （它们保存为带 `/XFReview` 标记的标准 Stamp 批注）。
+
+实现集中在 `editor/image_objects.py`、`editor/engine.py`、`editor/app.py`、
+`editor/review_pdf.py`；完整 diff 见 `docs/x86_64-changes.patch`。
 
 ## 验证概况
 

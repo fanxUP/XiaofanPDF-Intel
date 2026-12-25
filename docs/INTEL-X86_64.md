@@ -81,14 +81,26 @@ ad-hoc 签名，再运行 verify-install / mac-check / qt-link-test，最后生�
 
 ## 5. 源码改动
 
-相对官方 v1.9.0 macOS 源码，应用代码只改了一行（见 `docs/x86_64-changes.patch`）：
+相对官方 v1.9.0 macOS 源码，全部改动（含新增的 Intel 版功能）见
+`docs/x86_64-changes.patch`，主要有：
 
 ```diff
 -        log=home/(version+'-arm64'+'.log')
 +        log=home/(version+'-x86_64'+'.log')
 ```
 
-另新增了本次构建用的脚本与依赖清单，未改动应用逻辑。
+1. **原 PDF 图片对象移动**（新增 `editor/image_objects.py`；`editor/engine.py` 的
+   `Page.objects` 字段、`export()` 与 `render()`；`editor/app.py` 的 `Paper` 选择逻辑）。
+   在“选择”模式下可点选页面中已有的图片对象（扫描件里的印章、logo 等）并拖动。
+   它把位移写回原页面内容流里的图像 `cm` 矩阵，不重采样、不重排页面。
+   只处理未旋转、轴对齐、直接绘制在页面上且面积小于整页 90% 的图片；整页扫描底图会跳过。
+2. **插入的图片/签名可保留为可编辑对象**（`editor/review_pdf.py`）。
+   `picture` / `pen` 两种 Mark 另存时写入 `/XFReview` Stamp 批注（图片值做 base64），
+   重新打开时由 `restore_reviews()` 还原，因此在“选择”模式下仍可移动、改宽或删除。
+   （PDF 原生批注、文字等其它类型的处理与官方一致。）
+
+另新增了本次构建用的脚本与依赖清单。旋转页面或裁剪后，原图对象的选择状态会被清空
+（重新打开文件即可重新识别）。
 
 ## 6. 已知边界
 
