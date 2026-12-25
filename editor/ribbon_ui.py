@@ -91,7 +91,7 @@ class Strip(QWidget):
         for b in self.arrows:b.setVisible(hi>0)
 
 def home(w):
-    import ai_library,startup_health as health
+    import startup_health as health
     from recent_files import Recent
     from feedback_ui import feedback_button
     from support_ui import support_button
@@ -119,7 +119,10 @@ def home(w):
     for b in (allfiles,pins):b.setCheckable(True)
     allfiles.setChecked(True)
     add(button('grid',tr('工具中心'),w.open_hub))
-    add(button('ai',tr('AI 记录与缓存'),lambda:ai_library.show(w)))
+    def show_library():
+        from ai_library import show
+        show(w)
+    add(button('ai',tr('AI 记录与缓存'),show_library))
     add(button('office',tr(' Office 互转').strip(),w.home_office))
     add(button('picture',tr('图片转 PDF'),lambda:w.launch_tool('photos')))
     nav.addStretch()
@@ -312,4 +315,3 @@ class Status(QLabel):
     def __init__(self):
         super().__init__()
         self.setStyleSheet('font-size:12px;color:#666e82')
-

@@ -4,18 +4,18 @@ os.umask(0o077)
 sys.dont_write_bytecode=True
 _runtime=Path(__file__).resolve().parents[1]/'python/bin/python3'
 if _runtime.exists():sys.executable=str(_runtime)
-if '--self-test' in sys.argv or '--verify-install' in sys.argv or '--mac-check' in sys.argv:
+if '--self-test' in sys.argv or '--verify-install' in sys.argv or '--mac-check' in sys.argv or '--window-test' in sys.argv:
     import tempfile
     _test_profile=tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     os.environ['LOCALAPPDATA']=_test_profile.name
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 if '_test_profile' not in globals():os.environ['LOCALAPPDATA']=str(Path.home()/'Library/Application Support')
 os.environ['XF_MI_CPU']='1'
-if '--self-test' in sys.argv or '--verify-install' in sys.argv:os.environ['QT_QPA_PLATFORM']='offscreen'
+if '--self-test' in sys.argv or '--verify-install' in sys.argv or '--window-test' in sys.argv:os.environ['QT_QPA_PLATFORM']='offscreen'
 if len(sys.argv)>1 and sys.argv[1].startswith('-psn_'):sys.argv.pop(1)
 import sys
 import startup_health as health
-if __name__=='__main__' and not (sys.argv[1:2] and sys.argv[1] in ('--self-test','--verify-install','--qt-link-test','--repair-worker','--recent-features','--compress-worker','--history-worker','--office-worker','--offline-worker')):
+if __name__=='__main__' and not (sys.argv[1:2] and sys.argv[1] in ('--self-test','--verify-install','--window-test','--qt-link-test','--repair-worker','--recent-features','--compress-worker','--history-worker','--office-worker','--offline-worker')):
     health.begin('1.9.0')
 if __name__=='__main__' and len(sys.argv)==3 and sys.argv[1]=='--repair-worker':
     import os
@@ -76,18 +76,27 @@ if __name__=='__main__' and len(sys.argv)==3 and sys.argv[1]=='--offline-worker'
 if __name__=='__main__' and len(sys.argv)==3 and sys.argv[1]=='--history-worker':
     from ai_versions import worker
     sys.exit(worker(sys.argv[2]))
-_interactive=__name__=='__main__' and sys.argv[1:2] not in (['--self-test'],['--verify-install'],['--qt-link-test'])
+_interactive=__name__=='__main__' and sys.argv[1:2] not in (['--self-test'],['--verify-install'],['--window-test'],['--qt-link-test'])
 if _interactive:
     from design import QApplication,QLabel,Qt
     from PySide6.QtCore import QEvent,QTimer
     class MacApplication(QApplication):
         def event(self,e):
             if e.type()==QEvent.FileOpen and e.file():
-                if getattr(self,'mainWin',None):
+                docs=getattr(self,'documents',None)
+                if docs and docs.windows:
                     f=e.file()
-                    QTimer.singleShot(0,lambda:self.mainWin.open_files([f]))
+                    QTimer.singleShot(0,lambda:docs.open_external([f]))
                 else:sys.argv.append(e.file())
                 return True
+            if e.type()==QEvent.Quit:
+                docs=getattr(self,'documents',None)
+                if docs and docs.windows and not docs.quitting:
+                    # Cmd+Q must pass the same per-window dirty check as
+                    # closing the last window.  request_quit() returns False
+                    # when the user cancels; consuming the event aborts quit.
+                    docs.request_quit()
+                    return True
             return super().event(e)
     a=MacApplication(sys.argv)
     a.setApplicationName('Xiaofan PDF Editor')
@@ -112,22 +121,55 @@ if _interactive:
         splash.show()
     a.processEvents()
 health.note('modules')
-import toolbox as tbx
-import office_ui,review
-from office_ui import Convert
 from dialogs import *
-from continuous import Canvas
-from review import Review,TOOLS,modify as modify_review
 import output_paths
 if _interactive:a.processEvents()
-from find_pdf import Finder
-import ai_library
 from review_pdf import save_reviews,restore_reviews
 from image_objects import attach_objects,rotate_mark,resize_mark,handle_points,hit_handle,hit_image,image_png,centre
-from scan_edit import ScanManager,targets
-from fontbar import FontBar
-from inline_ui import begin,finish,hit,runs
 import sys,traceback
+
+# The editor's optional tool panels are loaded the first time one is used.
+# A cold start that only shows the home page no longer pays for all of them.
+class _LazyModule:
+    def __init__(self,name):
+        self._name=name
+        self._module=None
+    def _load(self):
+        if self._module is None:
+            import importlib
+            self._module=importlib.import_module(self._name)
+        return self._module
+    def __getattr__(self,name):
+        return getattr(self._load(),name)
+
+class _LazyValue:
+    def __init__(self,module,name):
+        self._module=module
+        self._name=name
+        self._value=None
+    def _load(self):
+        if self._value is None:
+            import importlib
+            self._value=getattr(importlib.import_module(self._module),self._name)
+        return self._value
+    def __call__(self,*args,**kwargs):
+        return self._load()(*args,**kwargs)
+
+tbx=_LazyModule('toolbox')
+office_ui=_LazyModule('office_ui')
+review=_LazyModule('review')
+ai_library=_LazyModule('ai_library')
+Convert=_LazyValue('office_ui','Convert')
+Canvas=_LazyValue('continuous','Canvas')
+Review=_LazyValue('review','Review')
+modify_review=_LazyValue('review','modify')
+Finder=_LazyValue('find_pdf','Finder')
+ScanManager=_LazyValue('scan_edit','ScanManager')
+targets=_LazyValue('scan_edit','targets')
+FontBar=_LazyValue('fontbar','FontBar')
+begin=_LazyValue('inline_ui','begin')
+finish=_LazyValue('inline_ui','finish')
+hit=_LazyValue('inline_ui','hit')
 
 def refresh_language():
     global NAME,FILTER
@@ -339,27 +381,26 @@ class Paper(QLabel):
                 p.end()
 
 class Window(QMainWindow):
+    @property
+    def folder_sync(self):return self.documents.folder_sync
+    @property
+    def offline(self):return self.documents.offline
+    @property
+    def backups(self):return self.documents.backups
+
     def __init__(self,light=False,document_only=False):
         super().__init__();self.resize(1160,800);self.setMinimumSize(980,650)
         self.setWindowTitle(NAME+'   1.9.0 OSS - '+QApplication.applicationDisplayName());self.setWindowIcon(QIcon(svg(logo,64,v=48)));self.setAcceptDrops(True)
         self.draft=None
         self.inline=None;self.password='';self.pages=[];self.idx=0;self.dirty=False;self.zoom=0;self.mode=''
+        self._thumb_cache={}
         self.stack=QStackedWidget();self.setCentralWidget(self.stack)
-        from ai_folders import Sync
-        from ai_offline import Manager
-        from ai_versions import Scheduler
         from documents_ui import Documents
         app=QApplication.instance()
         if not hasattr(app,'documents'):
             app.documents=Documents(app)
-            app.documents.folder_sync=Sync(app.documents)
-            app.documents.offline=Manager(app.documents)
-            app.documents.backups=Scheduler(app.documents)
         self.documents=app.documents
-        self.folder_sync=self.documents.folder_sync
-        self.offline=self.documents.offline
-        self.backups=self.documents.backups
-        self.scanner=ScanManager(self);self._editor_waiting=light
+        self.scanner=None;self._editor_waiting=light
         # A new PDF tab shares the shell home. Keep stack indices stable.
         if document_only:
             from feedback_ui import feedback_button
@@ -377,6 +418,9 @@ class Window(QMainWindow):
         self.fit_timer=QTimer(self);self.fit_timer.setSingleShot(True);self.fit_timer.timeout.connect(self.showpage)
         for key,fn in [('Ctrl+F',lambda:self.finder.show_find()),('F3',lambda:self.finder.jump(1)),('Shift+F3',lambda:self.finder.jump(-1)),('Ctrl+P',self.print_pages),('Ctrl+O',self.open),('Ctrl+S',self.saveas),('Ctrl+Z',self.undo),('Ctrl+Y',lambda:self.undo(True)),('Delete',self.remove_mark),('Escape',lambda:self.tool('')),('PgUp',lambda:self.go(self.idx-1)),('PgDown',lambda:self.go(self.idx+1))]:
             QShortcut(QKeySequence(key),self,activated=lambda k=key,f=fn:self.shortcut(k,f))
+        QShortcut(QKeySequence('Ctrl+W'),self,activated=self.close)
+        QShortcut(QKeySequence('Ctrl+N'),self,activated=self.new_window)
+        QShortcut(QKeySequence('Ctrl+Shift+T'),self,activated=self.documents.reopen)
         for key,fn in [('Ctrl+C',self.copy_image),('Ctrl+V',self.paste_image),('Ctrl+X',self.cut_image)]:
             QShortcut(QKeySequence(key),self,activated=lambda k=key,f=fn:self.image_shortcut(k,f))
         from manual_context import DialogHelp, editor_topic
@@ -385,7 +429,41 @@ class Window(QMainWindow):
             app.installEventFilter(self.documents.dialog_help)
         self.dialog_help=self.documents.dialog_help
         QShortcut(QKeySequence('F1'),self,activated=lambda:self.show_help(editor_topic(self)))
+        self.build_menus()
         self.documents.register(self)
+    def new_window(self):
+        self.documents.show_home(self)
+    def build_menus(self):
+        bar=self.menuBar()
+        self.file_menu=bar.addMenu(ui_text('文件'))
+        self.file_menu.addAction(ui_text('新建窗口')+'\t'+ui_text('Ctrl+N'),self.new_window)
+        self.file_menu.addAction(ui_text('打开文件…')+'\t'+ui_text('Ctrl+O'),self.open)
+        self.file_menu.addAction(ui_text('关闭窗口')+'\t'+ui_text('Ctrl+W'),self.close)
+        self.file_menu.addAction(ui_text('重新打开关闭的窗口')+'\t'+ui_text('Ctrl+Shift+T'),self.documents.reopen)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(ui_text('退出')+'\t'+ui_text('Ctrl+Q'),self.documents.request_quit)
+        self.window_menu=bar.addMenu(ui_text('窗口'))
+        self.window_menu.aboutToShow.connect(self.fill_window_menu)
+        self.help_menu=bar.addMenu(ui_text('帮助'))
+        self.help_menu.addAction(ui_text('使用手册')+'\tF1',self.show_help)
+        self.help_menu.setToolTipsVisible(True)
+    def fill_window_menu(self):
+        menu=self.window_menu
+        menu.clear()
+        current=self.documents.current()
+        for w in list(self.documents.windows):
+            if w is self.documents.home:
+                continue
+            title=w.windowTitle().split('  —  ')[0]
+            action=menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(w is current)
+            action.triggered.connect(lambda checked=False,target=w:self.documents.activate(target))
+        menu.addSeparator()
+        menu.addAction(ui_text('首页'),lambda:self.documents.show_home(self))
+        menu.addAction(ui_text('最小化'),self.showMinimized)
+        menu.addAction(ui_text('缩放'),lambda:self.showNormal() if self.isMaximized() else self.showMaximized())
+        menu.addAction(ui_text('前置全部窗口'),self.documents.raise_all)
     def show_help(self,topic=0,owner=None):
         owner = owner or self
         try:
@@ -457,10 +535,9 @@ class Window(QMainWindow):
     def switch_language(self):
         refresh_language();tbx.refresh_language();office_ui.refresh_language();review.refresh_language()
         app=QApplication.instance()
-        if self is self.documents.home:
-            self.documents.replace_home(self)
-            new=self.documents.home
-        else:new=Window()
+        was_home=self is self.documents.home
+        new=Window()
+        if was_home:self.documents.home=new
         self.documents.activate(new)
         app.mainWin=new
         if self.testAttribute(Qt.WA_DontShowOnScreen):new.setAttribute(Qt.WA_DontShowOnScreen)
@@ -483,6 +560,7 @@ class Window(QMainWindow):
             self._editor_waiting=False
             self.editor_ui()
     def editor_ui(self):
+        if self.scanner is None:self.scanner=ScanManager(self)
         editpage=QWidget();self.stack.addWidget(editpage)
         main=box(editpage,True,0,0)
         import ribbon_ui as ui
@@ -601,21 +679,43 @@ class Window(QMainWindow):
         result=QMessageBox.question(self,ui_text('尚未保存'),ui_text('要先把修改另存为 PDF 吗？'),QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel,QMessageBox.Save)
         return result==QMessageBox.Discard or (result==QMessageBox.Save and self.saveas())
     def closeEvent(self,e):
-        if not self.documents.shell.closing and self not in self.documents.approved and not self.ok():e.ignore()
+        if not self.documents.quitting and self not in self.documents.approved and not self.ok():e.ignore()
         else:
             if not self._editor_waiting and self.ai.dialog:self.ai.dialog.reject()
             if getattr(self,'multi',None):self.multi.close()
             if self.draft:self.draft.detach()
             self.documents.remove(self)
             if not self._editor_waiting:self.ai.clear();self.finder.dismiss()
-            self.scanner.stop()
+            if self.scanner is not None:self.scanner.stop()
     def back(self):
         if self.draft:self.draft.flush()
         self.documents.show_home(self)
     def dragEnterEvent(self,e):
-        self.documents.shell.dragEnterEvent(e)
+        if self.dragged_files(e):e.acceptProposedAction()
+        else:e.ignore()
+
+    def dragged_files(self,e):
+        from office_ui import KINDS
+        urls=e.mimeData().urls()
+        allowed={'.pdf','.jpg','.jpeg','.png','.bmp','.webp','.tiff','.tif'}|set(KINDS)
+        if not urls or not all(u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in allowed for u in urls):return []
+        return list(dict.fromkeys(u.toLocalFile() for u in urls))
+
     def dropEvent(self,e):
-        self.documents.shell.dropEvent(e)
+        from office_ui import KINDS
+        paths=self.dragged_files(e)
+        if not paths or not self.finish():return e.ignore()
+        e.acceptProposedAction()
+        files=[p for p in paths if Path(p).suffix.lower() not in KINDS]
+        if files:self.documents.open(self,files)
+        for path in paths:
+            if path not in files:
+                target=self.new_document_window()
+                target.open_files([path])
+    def new_document_window(self):
+        target=type(self)(document_only=True,light=True)
+        self.documents.activate(target)
+        return target
     def open(self,append=False,merge=False):
         if getattr(self,'choosing_file',False):return
         self.choosing_file=True
@@ -629,10 +729,11 @@ class Window(QMainWindow):
             if not paths:return
             # Only the explicit Office filter may start conversion from the file picker.
             if chosen==office_ui.OFFICE_FILTER and any(Path(p).suffix.lower() in office_ui.KINDS for p in paths):
-                return self.open_files(paths,append)
+                return self.new_document_window().open_files(paths,append)
             if not merge and all(Path(p).suffix.casefold()=='.pdf' for p in paths):
                 return self.open_files(paths,append)
-            return self.load(paths,append)
+            if append:return self.load(paths,append)
+            return self.new_document_window().load(paths,append)
         finally:self.choosing_file=False
     def home_office(self):
         self.ensure_editor()
@@ -722,7 +823,7 @@ class Window(QMainWindow):
         except tbx.Restricted as locked:
             from protected_reader import Reader
             try:
-                viewer=Reader(self.documents,path,locked)
+                viewer=Reader(self.documents,path,locked,self)
                 viewer.show()
                 viewer.raise_()
                 viewer.activateWindow()
@@ -753,6 +854,7 @@ class Window(QMainWindow):
             self.file_identity=getattr(sources[0],"file_identity",None) if self.reopen_path else None
             self.filename=ui_text('示例文档') if demo_mode else Path(paths[0]).stem
             self.hist=[];self.future=[];self.zoom=0;self.pages=pages;self.idx=0
+            self._thumb_cache.clear()
             self.dirty=len(sources)>1 or (not demo_mode and Path(paths[0]).suffix.lower()!='.pdf')
             if getattr(self,'tour',None):self.tour.stop()
             self.stack.setCurrentIndex(1);self.refresh();QTimer.singleShot(35,self.showpage)
@@ -806,6 +908,14 @@ class Window(QMainWindow):
             self.scanner.deferred=False
             self.scanner.schedule()
         if getattr(self,'todo',None) and not self.timer.isActive():self.timer.start(12)
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type()==QEvent.ActivationChange and self.isActiveWindow():
+            if self.scanner is not None and getattr(self.scanner,'deferred',False):
+                self.scanner.deferred=False
+                self.scanner.schedule()
+            if hasattr(self,'canvas'):
+                self.canvas.wake()
     def thumb(self):
         if not self.isVisible():
             self.timer.stop()
@@ -815,9 +925,16 @@ class Window(QMainWindow):
         if i>=len(self.thumbpages):return
         p=self.thumbpages[i];w,h=p.size()
         try:
-            img=render(p,min(109/w,137/h)*1.5)
-            pix=QPixmap.fromImage(img.toqimage());pix.setDevicePixelRatio(1.5)
-            painter=QPainter(pix);painter.setPen(QColor('#d3d7e4'));painter.drawRect(QRectF(0,0,img.width/1.5-1,img.height/1.5-1));painter.end()
+            cached=self._thumb_cache.get(id(p))
+            if cached is not None and cached[0] is p:
+                pix=cached[1]
+            else:
+                img=render(p,min(109/w,137/h)*1.5)
+                pix=QPixmap.fromImage(img.toqimage());pix.setDevicePixelRatio(1.5)
+                painter=QPainter(pix);painter.setPen(QColor('#d3d7e4'));painter.drawRect(QRectF(0,0,img.width/1.5-1,img.height/1.5-1));painter.end()
+                self._thumb_cache[id(p)]=(p,pix)
+                if len(self._thumb_cache)>160:
+                    self._thumb_cache.pop(next(iter(self._thumb_cache)))
             self.list.item(i).setIcon(QIcon(pix))
         except Exception: self.list.item(i).setText(ui_text('{0}  预览失败').format(i + 1))
     def go(self,i):
@@ -841,12 +958,12 @@ class Window(QMainWindow):
         if self.pages:
             self.zoom=min(6,max(.08,self.paper.sx*factor)) if factor else 0
             self.showpage()
-    def showpage(self,jump=None):
+    def showpage(self,jump=None,preview=True):
         if not self.pages or self.inline:return
         pg=self.page();w,h=pg.size();vp=self.area.viewport()
         z=self.zoom or max(.01,min((vp.width()-48)/w,(vp.height()-42)/h))
         z=min(z,6000/max(w,h))
-        self.canvas.reset(self.pages,z,jump)
+        self.canvas.reset(self.pages,z,jump,preview=preview)
         self.scanner.schedule()
         self.percent.setText(f'{z*75:.0f}%')
     def editing(self,active):
@@ -894,6 +1011,7 @@ class Window(QMainWindow):
         if self.paper.sel<0:return
         m=self.page().marks[self.paper.sel]
         if m.kind in ('picture','pen'):return self.image_size()
+        from review import TOOLS
         new=modify_review(self,m) if m.kind in TOOLS else edit(self,m.kind,m)
         if new:self.change(self.clamp(replace(new,angle=m.angle),m.x,m.y))
     def change(self,m):
@@ -1160,6 +1278,19 @@ def start():
     a.setStyleSheet(style+MESSAGE_STYLE)
     if not hasattr(a,"qt_language"):lang.install(a)
     return a
+
+def warm_after_start():
+    """Prepare the editor imports after the home window is already usable."""
+    import importlib
+    names=('pypdf','pymupdf','pypdfium2','PIL.Image','continuous','find_pdf',
+           'scan_edit','fontbar','inline_ui','grid_ui','review','office_ui','ai_ui')
+    def step(i=0):
+        if i>=len(names):return
+        try:importlib.import_module(names[i])
+        except Exception:pass
+        QTimer.singleShot(25,lambda i=i+1:step(i))
+    step()
+
 if __name__=='__main__':
 
     health.note('qt')
@@ -1200,10 +1331,15 @@ if __name__=='__main__':
     if sys.argv[1:]==['--self-test']:
         from smoke import check
         sys.exit(check(a,Window))
+    if sys.argv[1:]==['--window-test']:
+        from window_check import check
+        sys.exit(check(a,Window))
     a.processEvents()
 
     health.note('window')
-    win=a.mainWin=Window(light=len(sys.argv)==1 and not replay)
+    # The home page no longer builds the full editor toolbar; load() builds
+    # it on the first document window that actually needs it.
+    win=a.mainWin=Window(light=True)
     def error(t,v,tb):
         health.note('runtime',health.classify(v)[0])
         traceback.print_exception(t,v,tb)
@@ -1211,14 +1347,14 @@ if __name__=='__main__':
 
     health.note('home')
     if sys.argv[1:]==['--mac-check']:
-        win.documents.shell.setAttribute(Qt.WA_DontShowOnScreen)
+        win.setAttribute(Qt.WA_DontShowOnScreen)
         win.documents.activate(win)
         import engine
         p=Path(os.environ['LOCALAPPDATA'])/'sample.pdf'
         p.write_bytes(engine.demo())
         assert win.open_files([p]) and a.mainWin.pages
         a.processEvents()
-        assert not win.documents.shell.grab().isNull()
+        assert not a.mainWin.grab().isNull()
         print('Mac window OK',a.platformName(),len(a.mainWin.pages),flush=True)
         sys.exit(0)
     win.documents.activate(win)
@@ -1226,7 +1362,10 @@ if __name__=='__main__':
     if 'splash' in globals():splash.close()
     health.note('restore')
     restored=not health.SAFE and not replay and win.documents.restore(win)
-    if len(sys.argv)>1:a.mainWin.open_files(sys.argv[1:])
+    if not restored and win.documents.home is None and len(sys.argv)==1 and not replay and not getattr(win,'pages',None):
+        win.documents.home=win
+        win.documents.sync()
+    if len(sys.argv)>1:a.mainWin.documents.open_external(sys.argv[1:])
     elif health.SAFE:
         win.startup.setEnabled(False)
         win.startup.setToolTip('Safe mode · 临时配置 / Temporary settings')
@@ -1235,6 +1374,8 @@ if __name__=='__main__':
         offer(win,force=replay)
     sys.excepthook=error
     health.note('ready')
+    if not health.SAFE and not any(getattr(w,'pages',None) for w in win.documents.windows):
+        QTimer.singleShot(90,warm_after_start)
     result=a.exec()
     health.note('exit')
     sys.exit(result)

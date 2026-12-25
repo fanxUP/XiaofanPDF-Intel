@@ -74,11 +74,12 @@ def units(t):
     return sum(1 if ord(ch)>0x2e7f else .53 if ch!=' ' else .29 for ch in t)
 
 class Frame:
-    def __init__(self,p,region,correct,recognize=True):
+    def __init__(self,p,region,correct,recognize=True,fast=False):
         import pymupdf as mu
         import numpy as np
         self.r=region
         k=min(3.2,2900/max(region.width,region.height),math.sqrt(7200000/region.get_area()))
+        if fast:k*=0.6
         pm=p.get_pixmap(matrix=mu.Matrix(k,k),clip=region,colorspace=mu.csRGB,alpha=False)
         a=cv2.cvtColor(np.frombuffer(pm.samples,dtype=np.uint8).reshape(pm.height,pm.width,3),cv2.COLOR_RGB2BGR)
         if correct:a=straighten(a)
@@ -216,7 +217,8 @@ class Frame:
 
 
 class Reader:
-    def __init__(self):
+    def __init__(self,fast=False):
+        self.fast=bool(fast)
         self.stats=dict(pages=0,lines=0,low=0,empty=0)
     def read(self,p,index,ss,word=True,bad=False):
         import pymupdf as mu
@@ -230,7 +232,7 @@ class Reader:
                 if r.width<68 or r.height<25 or r.get_area()<area*.009:continue
                 if any((r&q).get_area()>.8*r.get_area() for q in used):continue
                 if sum(inside(s,r) for s in ss)>2 or (not word and r.get_area()>.8*area and any(s.get('alpha')==0 and inside(s,r) for s in ss)):continue
-            f=Frame(p,r,word)
+            f=Frame(p,r,word,fast=self.fast)
             if not full:
                 f.text=[s for s in f.text if not any(inside(s,mu.Rect(a['bbox'])) for a in ss)]
             if not f.text or (not full and sum(len(s['text']) for s in f.text)<5):continue
@@ -283,4 +285,3 @@ class Reader:
                     d[i].show_pdf_page(d[i].rect,layer,j)
             layer.close()
             d.save(dst,garbage=4,deflate=True)
-

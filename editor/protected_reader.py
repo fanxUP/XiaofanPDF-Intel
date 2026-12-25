@@ -44,8 +44,8 @@ def authorize(parent,path,locked):
         prompt=tr('密码不正确，请重试')+' · '+text[2]
 
 class Reader(QDialog):
-    def __init__(self,docs,path,locked):
-        super().__init__(docs.shell,Qt.Window)
+    def __init__(self,docs,path,locked,parent=None):
+        super().__init__(parent or docs.current(),Qt.Window)
         self.setAttribute(Qt.WA_DeleteOnClose)
         import sys
         if sys.argv[1:]==['--self-test']:self.setAttribute(Qt.WA_DontShowOnScreen)
@@ -164,7 +164,7 @@ class Reader(QDialog):
         if self.locked.signature_view:return
         try:
             approved=authorize(self,self.path,self.locked)
-            if approved and self.docs.open(self.docs.app.mainWin,[self.path],approved=approved):self.close()
+            if approved and self.docs.open_external([self.path],approved=approved):self.close()
         except Exception as e:QMessageBox.warning(self,self.texts[1],str(e))
     def print_doc(self):
         if not self.rights & 4:return

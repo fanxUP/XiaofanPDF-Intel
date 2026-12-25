@@ -429,7 +429,7 @@ class Recent(QWidget):
             try:
                 if not docs.open(self.owner,[new]):return
             finally:self.history.replacing=None
-        w=docs.shell.pages.currentWidget()
+        w=docs.current()
         entry=self.history.entries.get(new)
         if not entry:return
         entry['pinned']=bool(entry.get('pinned') or saved.get('pinned'))
@@ -462,6 +462,6 @@ class Recent(QWidget):
             self.locate(path)
             return
         if docs.open(self.owner,[path]):
-            w=docs.shell.pages.currentWidget()
+            w=docs.current()
             seek(w,item['page'],item['zoom'],item['y'],item['x'])
             self.history.update(w)

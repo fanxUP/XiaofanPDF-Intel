@@ -89,3 +89,30 @@
   - 当前外观（300 DPI）PNG：1489×1489 RGBA、1,785,102 字节（对应 357.2 pt）。
 - 所有这些修改后，默认、`XF_QA_LANGUAGES`、`XF_QA_REPAIR`、`XF_QA_PERMISSIONS`
   四组 self-test 全部通过（exit 0）。
+
+## intel.4：多窗口与速度（验证）
+
+环境：同机（Intel Core i7-1068NG7，macOS 26.7.4），2026-12-26。
+
+- 新 `--window-test`：**通过（exit 0）**。覆盖：首页 + 两个文档 = 3 个顶层 QMainWindow；
+  打开已打开的文件只前置不重复；标题脏标记；两个窗口的尺寸互不影响；返回首页不关闭文档；
+  点击另一个原生窗口后 `app.mainWin`/`documents.current()` 跟随；单独关闭文档/首页；
+  `⌘⇧T` 重开关闭窗口；`窗口` 菜单；`startup/windows-v2` 会话含两窗口/首页/几何；
+  `Documents.request_quit()` 被取消时不关窗，确认后 `quitting=True` 且窗口清空。
+- 旧 `--self-test`、`XF_QA_LANGUAGES=1`、`XF_QA_REPAIR=1`、`XF_QA_PERMISSIONS=1`：全部 exit 0。
+- `--verify-install`、`--qt-link-test 6.8.3`、`--mac-check`（offscreen，2 页）通过。
+- 启动（安全模式空配置、offscreen、`XF_TIMING=1`、旧/新交替三组）：
+  1202→1062、1217→1070、1234→1100 ms，中位数 **1217→1070（−12.1%）**；
+  另一个时段的成对三组为 2188→1866、2119→1853、2493→2222（−10.9% 到 −14.7%）。
+- 首次打开 2 页约 12MB 扫描 PDF 副本：旧版 1468/1473 ms；新版首页预热约 1.2 秒后
+  985/1004 ms（约 −33%）；启动后不等预热立刻打开则 1671/1782 ms（新窗口 UI 成本，如实记录）。
+- 缩放同步返回 63–64 → 36–47 ms，低清到高清约 250–269 ms；翻页 83–87 → 27–56 ms，
+  高清 241–270 ms；停留后有预取时下一页 **31 ms 且已高清**；LRU 命中回看 **2 ms**。
+- 位图缓存一次序列后 6.9 MiB，页面上限 64 MiB/窗口。
+- OCR 快速模式：同一张扫描合同第 1 页可搜索 PDF，标准 25.19 s（49 行，low=1，
+  325,005 字节）→ 快速 22.0 s（50 行，low=1，324,973 字节，约 −13%）。
+  快速模式默认关闭；旧的四组 self-test 仍通过。
+- 关闭/退出仍有少量 offscreen 收尾日志（`This plugin does not support raise()`、
+  QProcess destroyed）；与旧版一致，不影响退出码。标题/窗口状态在普通 offscreen 运行下验证。
+
+更完整的方法与数据表见 `docs/PERFORMANCE.md`。

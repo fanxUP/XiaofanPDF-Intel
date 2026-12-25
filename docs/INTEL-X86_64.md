@@ -114,3 +114,23 @@ ad-hoc 签名，再运行 verify-install / mac-check / qt-link-test，最后生�
 - 应用不做数字证书验签；带签名元数据的文件会以只读保护阅读窗口打开。
 - AI 助手需要自行配置本地 Ollama 或远程模型服务，本构建不改这部分。
 - 真实打印机输出未验证；本地“保存打印版 PDF”路径已验证。
+
+## 7. intel.4：独立文档窗口与速度优化
+
+- `editor/documents_ui.py` 去掉 `Shell`/标签条/`QStackedWidget`，改为顶层窗口管理器；
+  每个文档与首页都是独立的 `Window`；现有 `Window` 的编辑状态本来就是 per-window，
+  页面/撤销栈/图片编辑/OCR 不需要重写。
+- `editor/app.py`：`WindowActivate` 同步 `app.mainWin`；文件/窗口/帮助菜单；`⌘W/⌘N/⌘⇧T/⌘Q`；
+  文件选择、拖入、Finder `FileOpen`、单实例转交统一走新窗口或前置已有窗口；
+  会话读取/保存移到 `documents_ui.py`（`startup/windows-v2` + geometry，保留 v1 迁移）。
+  新增 `--window-test`/`editor/window_check.py`。
+- `editor/continuous.py`：低清预览 → 高清补渲染；每窗口 64 MiB 位图 LRU；
+  相邻页预取；后台窗口暂缓高清；激活时 `wake()`；缩略图缓存（`app.py`）。
+- 启动懒加载：`app.py` 用 `_LazyModule`/`_LazyValue` 代理，首次使用才加载 Toolbox/Office/Review/
+  AI 面板等；可选 AI 同步/离线/备份服务由 `Documents` 属性第一次访问时才建；
+  `Window(light=True)` 只建首页，编辑器 UI 延迟；首页显示后 `warm_after_start()` 分批预热。
+- OCR：`editor/office_ui.py` 增加“快速模式”复选框，`office_worker.py` 把 `fast` 传入
+  `ocr_local.Reader`，后者在 `Frame` 中把取样比例 `k` 乘 0.6；标准模式保持不变。
+- 相关交叉引用：`recent_files.py`、`protected_reader.py`、`scan_edit.py`、`single_instance.py`
+  改用 `documents.current()` 或明确传入窗口，不再通过 `shell.pages.currentWidget()`。
+- 源码改动全量见 `docs/x86_64-changes.patch`。实测数据、做法与边界见 `docs/PERFORMANCE.md`。

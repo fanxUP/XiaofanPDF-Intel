@@ -44,6 +44,9 @@ class Convert(QDialog):
         self.mode=choose([ui_text('优先可编辑'),ui_text('保留原貌（整页图片）')]);self.mode_title=field(l,ui_text('转换模式'),self.mode)
         self.auto=QCheckBox(ui_text('自动识别扫描页和图片中的文字、表格（本地 OCR）'));self.auto.setChecked(True);l.addWidget(self.auto)
         self.auto.toggled.connect(self.refresh)
+        self.fast=QCheckBox(ui_text('快速模式：较低分辨率，适合预览'))
+        self.fast.setToolTip(ui_text('速度更快，细小文字和复杂表格的识别可能略差；正式使用请关闭并核对结果。'))
+        l.addWidget(self.fast)
         self.engines=['auto','builtin','libre']
         self.engine=choose([ui_text('自动选择'),ui_text('内置引擎'),'LibreOffice'])
         self.engine_title=field(l,ui_text('转换引擎'),self.engine)
@@ -131,6 +134,8 @@ class Convert(QDialog):
         if not incoming and self.i==0 and self.mode.currentIndex()==2:
             desc=ui_text('按原 PDF 页面分节，保留图形背景。图文不一起移动，内容超出时可能增加页数。')
         self.auto.setVisible(not self.ocr_entry and not incoming and self.i in (0,1) and self.mode.currentIndex()==0)
+        ocr_used=not incoming and (self.ocr_entry or (self.i in (0,1) and self.mode.currentIndex()==0 and self.auto.isChecked()))
+        self.fast.setVisible(ocr_used)
         if not incoming and self.i==0 and self.mode.currentIndex()==0 and self.auto.isChecked():
             desc=ui_text('保留原有可编辑文字，自动识别中英文扫描件，重建段落和表格。扫描件字体为近似匹配，请核对数字、合并单元格和分栏。')
         if not incoming and self.i==1 and self.mode.currentIndex()==0 and self.auto.isChecked():
@@ -181,7 +186,7 @@ class Convert(QDialog):
             if path==self.source or path in getattr(w,'inputs',set()):raise ValueError(ui_text('请选择新文件名，保留原件。'))
             self.busy=True;self.ok.setEnabled(False);self.cancel.setEnabled(False)
             self.msg.setText(ui_text('正在准备文档…'));QApplication.processEvents()
-            opts=dict(engine=self.engines[self.engine.currentIndex()],source=str(self.source),importing=incoming,kind=kind,ocr=self.auto.isChecked(),fit=self.fit.isChecked(),editable=self.mode.currentIndex()!=1,fixed=self.mode.currentIndex()==2,count=len(pages),dest='result.'+ext)
+            opts=dict(engine=self.engines[self.engine.currentIndex()],source=str(self.source),importing=incoming,kind=kind,ocr=self.auto.isChecked(),fit=self.fit.isChecked(),editable=self.mode.currentIndex()!=1,fixed=self.mode.currentIndex()==2,fast=self.fast.isChecked(),count=len(pages),dest='result.'+ext)
             with tempfile.TemporaryDirectory(prefix='XFOffice-') as tmp:
                 root=Path(tmp)
                 if not incoming:(root/'input.pdf').write_bytes(export(pages))
@@ -255,4 +260,3 @@ def process(parent,root,opts):
         if 'error' in reply:raise ValueError(reply['error'])
         return reply
     finally:bar.close()
-

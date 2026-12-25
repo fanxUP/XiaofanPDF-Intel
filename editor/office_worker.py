@@ -38,7 +38,7 @@ def work(folder):
             searchable=opts['kind']=='searchable'
             if searchable or (opts['kind'] in ('word','excel') and opts['editable'] and not opts.get('fixed') and opts.get('ocr',True)):
                 from ocr_local import Reader
-                reader=Reader()
+                reader=Reader(fast=opts.get('fast',False))
             if searchable:
                 reader.searchable(data,dst,step)
                 images=0
@@ -52,4 +52,3 @@ def work(folder):
     return 0
 
 if __name__=='__main__':sys.exit(work(sys.argv[1]))
-

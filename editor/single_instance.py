@@ -91,6 +91,9 @@ class EditorSession:
         target.raise_();target.activateWindow()
         if paths:
             self.dispatching=True
-            try:w.open_files(paths)
+            try:
+                docs=getattr(self.app,'documents',None)
+                if docs:docs.open_external(paths)
+                else:w.open_files(paths)
             finally:self.dispatching=False
         if self.pending:self.timer.start(10)

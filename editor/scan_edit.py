@@ -83,7 +83,8 @@ class ScanManager:
         return True
     def start(self):
         if not self.current:return
-        if not self.pending and not self.w.isVisible() and getattr(self.w,'documents',None) and self.w.documents.shell.pages.currentWidget() is not self.w:
+        if (not self.pending and getattr(self.w,'documents',None)
+                and (not self.w.isVisible() or self.w.documents.current() is not self.w)):
             self.current=None
             self.deferred=True
             return
@@ -201,4 +202,3 @@ class ScanLine:
         p.merge_transformed_page(layer,Transformation().translate(float(p.cropbox.left),float(p.cropbox.bottom)))
         out=BytesIO();writer.write(out)
         return [derived(self.blank,out.getvalue(),cache(self.blank)[key(self.blank)])],1
-
